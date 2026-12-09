@@ -245,6 +245,22 @@ mod composing {
     }
 
     #[test]
+    fn shift_q_starts_an_empty_reading() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "nQ"), "ん");
+        assert_eq!(preedit(&s), "▽");
+        assert_eq!(type_keys(&mut s, "kana<C-j>"), "かな");
+    }
+
+    #[test]
+    fn shift_q_in_a_reading_commits_it_and_starts_another() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "KanaQ"), "かな");
+        assert_eq!(preedit(&s), "▽");
+        assert_eq!(type_keys(&mut s, "ki<C-j>"), "き");
+    }
+
+    #[test]
     fn backspace_deletes_romaji_then_okurigana_then_reading() {
         let mut s = session();
         type_keys(&mut s, "KakiK");
@@ -495,6 +511,36 @@ mod converting {
         let mut s = session();
         type_keys(&mut s, "E<space><S-left><S-right><f6>");
         assert_eq!(focused_text(&s), "え");
+    }
+
+    #[test]
+    fn ctrl_keys_resize_move_and_select_as_on_macos() {
+        let mut s = session();
+        type_keys(&mut s, "Watashinonamae<space><C-i><f6>");
+        assert_eq!(focused_text(&s), "わたし");
+        type_keys(&mut s, "<C-f><f6>");
+        assert!(focused_text(&s).starts_with('の'));
+        type_keys(&mut s, "<C-b><C-o><C-o><f6>");
+        assert_eq!(focused_text(&s), "わたしのな");
+
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space><C-n>");
+        assert_eq!(s.view().candidates.unwrap().selected, 1);
+        type_keys(&mut s, "<C-p>");
+        assert_eq!(s.view().candidates.unwrap().selected, 0);
+    }
+
+    #[test]
+    fn shift_up_and_down_turn_the_window() {
+        let config = Config {
+            candidate_labels: "12".to_string().try_into().unwrap(),
+            ..Config::default()
+        };
+        let mut s = session_on(config, KanaTable::builtin());
+        type_keys(&mut s, "Kanji<space><space><S-down>");
+        assert_eq!(s.view().candidates.unwrap().page, 1);
+        type_keys(&mut s, "<S-up>");
+        assert_eq!(s.view().candidates.unwrap().page, 0);
     }
 
     #[test]

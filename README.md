@@ -57,19 +57,21 @@ sokki convert --after が せいかく
 | キー | 動作 |
 | --- | --- |
 | 大文字 | ▽ を始める。▽ の中では送り仮名の開始 (`KaKu` で「書く」) |
+| `Q` | 空の ▽ を始める |
 | `q`、`C-q` | カタカナ、半角カナに切り替える。▽ ではその文字種で確定する |
 | `l`、`L`、`C-j` | ASCII モード、全角英数モード、ひらがなモードに切り替える |
 | Space | ▽ の読みを変換する |
 
-変換中 (▼) は、一般的な IME と同じキー操作です。
+変換中 (▼) は、一般的な IME と同じキー操作です。Ctrl のキーは macOS の日本語入力に合わせています。
 
 | キー | 動作 |
 | --- | --- |
-| Space、↓ | 次の候補 (候補窓を開く) |
-| ↑、`x` | 前の候補 |
-| ←、→ | 前後の文節に移る |
-| Shift+←、Shift+→ | 文節を縮める、伸ばす |
+| Space、↓、`C-n` | 次の候補 (候補窓を開く) |
+| ↑、`x`、`C-p` | 前の候補 |
+| ←、→、`C-b`、`C-f` | 前後の文節に移る |
+| Shift+←、Shift+→、`C-i`、`C-o` | 文節を縮める、伸ばす |
 | `1`〜`9` (候補ラベル) | 候補窓の候補を選ぶ |
+| Shift+↓、Shift+↑ | 候補窓のページをめくる |
 | F6、F7、F8 | ひらがな、カタカナ、半角カナにする |
 | Enter | 確定する |
 | Esc、BS | ▽ に戻る |
@@ -92,9 +94,11 @@ XDG Base Directory に置きます。macOS でも同じ場所です。
 ```toml
 candidate_labels = "asdfjkl"
 
+[keymap.idle]
+ascii_mode = ["C-;"]
+
 [keymap.converting]
-next_candidate = ["space", "down", "C-n"]
-prev_candidate = ["S-space", "up", "x", "C-p"]
+prev_candidate = ["S-space", "up", "C-p"]
 ```
 
 - `candidate_labels` は、重複しない印字可能な文字を 1〜9 個並べます。既定は `"123456789"` です。文字の数が候補窓の 1 ページの候補数になります。

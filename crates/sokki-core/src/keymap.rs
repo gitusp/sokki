@@ -29,6 +29,8 @@ pub enum Action {
     AsciiMode,
     ZenkakuMode,
     HiraganaMode,
+    /// Starts an empty `▽`, as SKK's `Q`. In `▽`, commits the reading first.
+    StartComposing,
     Convert,
     Commit,
     /// Commits `▽` in katakana, or in hiragana from katakana mode.

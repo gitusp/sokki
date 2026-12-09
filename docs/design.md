@@ -100,6 +100,7 @@ struct Converting {
 | `l` | `ascii_mode` | ASCII モードにする |
 | `L` | `zenkaku_mode` | 全角英数モードにする |
 | なし | `hiragana_mode` | 未確定ローマ字を `flush` して確定し、ひらがなモードにする |
+| `Q` | `start_composing` | 未確定ローマ字を `flush` して確定し、空の ▽ を始める |
 | `C-j` | `commit` | 未確定ローマ字を `flush` して確定する |
 | BS | `delete_back` | 未確定ローマ字があれば 1 文字消す。なければアプリに渡す |
 | Enter、Space、その他 | | 未確定ローマ字を `flush` して確定し、キーはアプリに渡す |
@@ -118,6 +119,7 @@ ASCII モード (文脈 `ascii`) は `C-j` (`hiragana_mode`) でひらがなモ�
 | `C-q` | `commit_hankaku` | 半角カナで確定する |
 | `l` | `commit_then_ascii` | 読みをかなで確定してから、ASCII モードにする |
 | `L` | `commit_then_zenkaku` | 読みをかなで確定してから、全角英数モードにする |
+| `Q` | `start_composing` | 読みをかなで確定してから、空の ▽ を始める。送り仮名の入力中は、未確定ローマ字を捨てる |
 | BS | `delete_back` | 未確定ローマ字、送り仮名、読みの順に末尾を 1 文字消す。空になれば Idle に戻る |
 | Esc、`C-g` | `cancel` | ▽ を捨てて Idle に戻る |
 | 矢印キー | | 修飾キーの有無にかかわらず、消費して何もしない (アプリのカーソルを動かさない) |
@@ -135,19 +137,19 @@ ASCII モード (文脈 `ascii`) は `C-j` (`hiragana_mode`) でひらがなモ�
 
 ### Converting (▼)
 
-変換に入った時点で連文節です。最初は先頭の文節にフォーカスがあります。キー操作は一般的な IME の慣習に従い、SKK 固有のキーも残します。
+変換に入った時点で連文節です。最初は先頭の文節にフォーカスがあります。キー操作は一般的な IME の慣習に従い、SKK 固有のキーも残します。Ctrl のキーは macOS の日本語入力 (ことえり) に合わせています。Mozc の `kotoeri.tsv` と同じです。Ctrl で候補窓のページをめくる慣習はないので、ページは Shift+↓ と Shift+↑ です。
 
 | キー | アクション | 動作 |
 | --- | --- | --- |
-| Space、↓ | `next_candidate` | フォーカス文節の次の候補。2 回目から候補窓を開く |
-| Shift+Space、↑、`x` | `prev_candidate` | 前の候補 |
-| ← | `focus_prev` | フォーカスを前の文節に移す (候補窓は閉じる) |
-| → | `focus_next` | フォーカスを次の文節に移す (候補窓は閉じる) |
-| Shift+← | `shrink_segment` | フォーカス文節を 1 文字縮める。フォーカス文節より後ろは変換し直す |
-| Shift+→ | `extend_segment` | フォーカス文節を 1 文字伸ばす。フォーカス文節より後ろは変換し直す |
+| Space、↓、`C-n` | `next_candidate` | フォーカス文節の次の候補。2 回目から候補窓を開く |
+| Shift+Space、↑、`x`、`C-p` | `prev_candidate` | 前の候補 |
+| ←、`C-b` | `focus_prev` | フォーカスを前の文節に移す (候補窓は閉じる) |
+| →、`C-f` | `focus_next` | フォーカスを次の文節に移す (候補窓は閉じる) |
+| Shift+←、`C-i` | `shrink_segment` | フォーカス文節を 1 文字縮める。フォーカス文節より後ろは変換し直す |
+| Shift+→、`C-o` | `extend_segment` | フォーカス文節を 1 文字伸ばす。フォーカス文節より後ろは変換し直す |
 | 候補ラベル (既定は `1`〜`9`) | | 候補窓が開いているとき、その候補を選んで窓を閉じる |
-| PageDown | `next_page` | 候補窓の次のページ |
-| PageUp | `prev_page` | 候補窓の前のページ |
+| PageDown、Shift+↓ | `next_page` | 候補窓の次のページ |
+| PageUp、Shift+↑ | `prev_page` | 候補窓の前のページ |
 | F6 | `to_hiragana` | フォーカス文節をひらがなにする |
 | F7 | `to_katakana` | フォーカス文節をカタカナにする |
 | F8 | `to_hankaku` | フォーカス文節を半角カナにする |
@@ -163,9 +165,11 @@ ASCII モード (文脈 `ascii`) は `C-j` (`hiragana_mode`) でひらがなモ�
 `config.toml` に `keymap.toml` と同じ形式の表を書くと、書いたアクションのキーだけを置き換えます。
 
 ```toml
+[keymap.idle]
+ascii_mode = ["C-;"]
+
 [keymap.converting]
-next_candidate = ["space", "down", "C-n"]
-prev_candidate = ["S-space", "up", "x", "C-p"]
+prev_candidate = ["S-space", "up", "C-p"]
 ```
 
 - 表の名前は文脈です。文脈は `idle` (▽ も ▼ もないかなモード)、`ascii`、`zenkaku`、`composing` (▽)、`converting` (▼) の 5 つです。
@@ -185,6 +189,7 @@ prev_candidate = ["S-space", "up", "x", "C-p"]
 キーは次の順に調べ、最初に当てはまったもので処理します。
 
 - Idle と ▽ では、未確定ローマ字の続き、キーバインド、大文字と `<shift>` による ▽ や送り仮名の開始、ローマ字の入力の順です。
+- ▽ では、大文字や `<shift>` のキーを小文字にした文字が未確定ローマ字の続きになるとき、キーバインドより先に送り仮名の開始として扱います。`gq,が<okuri>い` があれば、`Q` にキーバインドがあっても `NegQ` は「願い」です。macSKK も同じ順です。
 - ▼ では、候補ラベル (候補窓が開いているときだけ)、キーバインド、暗黙の確定の順です。
 
 未確定ローマ字の続き、大文字の扱い、ローマ字の入力は SKK の中核なので、キーバインドでは変えません。大文字と同じ扱いを別のキーに付けるには、かなテーブルの `<shift>` を使います。

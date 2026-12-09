@@ -172,6 +172,10 @@ impl<'a> Step<'a> {
                 self.flush_romaji(&mut romaji);
                 *self.mode = InputMode::Hiragana;
             }
+            Some(Action::StartComposing) => {
+                self.flush_romaji(&mut romaji);
+                return State::Composing(Composing::default());
+            }
             Some(Action::Commit) => self.flush_romaji(&mut romaji),
             Some(Action::DeleteBack) => {
                 if romaji.pop().is_none() {
@@ -201,7 +205,17 @@ impl<'a> Step<'a> {
         if let Some(ch) = typed.filter(|&ch| self.romaji_takes(&c.romaji, ch)) {
             return self.feed_composing(c, ch);
         }
-        match self.action(keymap::Context::Composing, ev) {
+        // A shifted key whose base continues the romaji is okuri, as `Q` in `NegQ` with a `gq`
+        // rule, even when `Q` has a binding. macSKK lets the kana rule win the same way.
+        let okuri_continues = typed
+            .and_then(|ch| self.shifted(ch))
+            .is_some_and(|base| self.romaji_takes(&c.romaji, base));
+        let action = if okuri_continues {
+            None
+        } else {
+            self.action(keymap::Context::Composing, ev)
+        };
+        match action {
             Some(Action::CommitOtherKana) => {
                 let other = match form {
                     Form::Katakana => Form::Hiragana,
@@ -217,6 +231,14 @@ impl<'a> Step<'a> {
             Some(Action::CommitThenZenkaku) => {
                 self.commit_composing(c, form);
                 *self.mode = InputMode::ZenkakuAscii;
+            }
+            Some(Action::StartComposing) if matches!(c.okuri, Okuri::None) => {
+                self.commit_composing(c, form);
+                return State::Composing(Composing::default());
+            }
+            Some(Action::StartComposing) => {
+                c.romaji.clear();
+                return State::Composing(c);
             }
             Some(Action::Commit) => self.commit_composing(c, form),
             Some(Action::Cancel) => {}
