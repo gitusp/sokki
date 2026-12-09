@@ -1,0 +1,7 @@
+"CFBundleName" = "Sokki";
+"io.github.gitusp.inputmethod.sokki" = "Sokki";
+"io.github.gitusp.inputmethod.sokki.Hiragana" = "Hiragana";
+"io.github.gitusp.inputmethod.sokki.Katakana" = "Katakana";
+"io.github.gitusp.inputmethod.sokki.HankakuKatakana" = "Half-width Katakana";
+"io.github.gitusp.inputmethod.sokki.Ascii" = "ASCII";
+"io.github.gitusp.inputmethod.sokki.ZenkakuAscii" = "Full-width ASCII";

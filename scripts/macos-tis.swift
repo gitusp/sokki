@@ -45,7 +45,8 @@ for source in sources {
     let id = property(source, kTISPropertyInputSourceID) as? String ?? "?"
     let enabled = property(source, kTISPropertyInputSourceIsEnabled) as? Bool ?? false
     let selectable = property(source, kTISPropertyInputSourceIsSelectCapable) as? Bool ?? false
-    print("\(id)\tenabled=\(enabled)\tselectable=\(selectable)")
+    let name = property(source, kTISPropertyLocalizedName) as? String ?? "?"
+    print("\(id)\t\(name)\tenabled=\(enabled)\tselectable=\(selectable)")
     found.insert(id)
 }
 let expected = modes.map { $0.value["TISInputSourceID"] as? String ?? $0.key }.sorted()

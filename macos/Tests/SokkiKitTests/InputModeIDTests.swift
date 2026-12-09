@@ -2,12 +2,12 @@ import Foundation
 import SokkiKit
 import XCTest
 
+private let package = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
 final class InputModeIDTests: XCTestCase {
     func testEveryModeHasAnInputSourceInInfoPlist() throws {
-        let plist = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Info.plist")
-        let info = try XCTUnwrap(NSDictionary(contentsOf: plist))
+        let info = try XCTUnwrap(NSDictionary(contentsOf: package.appendingPathComponent("Info.plist")))
         let modes = try XCTUnwrap(info["ComponentInputModeDict"] as? [String: Any])
         let list = try XCTUnwrap(modes["tsInputModeListKey"] as? [String: [String: Any]])
         let visible = try XCTUnwrap(modes["tsVisibleInputModeOrderedArrayKey"] as? [String])
@@ -16,6 +16,16 @@ final class InputModeIDTests: XCTestCase {
         XCTAssertEqual(Set(list.keys), Set(visible))
         for (id, mode) in list {
             XCTAssertEqual(mode["TISInputSourceID"] as? String, id)
+        }
+    }
+
+    func testEveryModeHasANameInEachLanguage() throws {
+        for language in ["ja", "en"] {
+            let file = package.appendingPathComponent("Resources/\(language).lproj/InfoPlist.strings")
+            let names = try XCTUnwrap(NSDictionary(contentsOf: file) as? [String: String], file.path)
+            for mode in InputMode.all {
+                XCTAssertNotNil(names[mode.modeID], "\(language) has no name for \(mode.modeID)")
+            }
         }
     }
 
