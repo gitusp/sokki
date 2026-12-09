@@ -1,6 +1,6 @@
 # sokki の設計
 
-sokki は SKK の操作感で入力し、Mozc 系の連文節変換で漢字にする IME です。この文書は Rust コア (`crates/sokki-core`) の設計を説明します。UI (各 OS のフロントエンド) はまだ決めていません。コアは UI に依存しない API だけを公開します。
+sokki は SKK の操作感で入力し、Mozc 系の連文節変換で漢字にする IME です。この文書は Rust コア (`crates/sokki-core`) の設計を説明します。コアは UI に依存しない API だけを公開します。macOS のフロントエンド (`macos/`) は、`crates/sokki-ffi` の UniFFI バインディングでこの API を呼びます。
 
 ## 全体の構成
 
