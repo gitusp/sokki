@@ -17,6 +17,14 @@ fn session() -> Session {
     session_with(KanaTable::builtin())
 }
 
+fn session_with_config(text: &str) -> Session {
+    Session::new(Arc::new(Engine {
+        config: Config::parse(text, "config.toml".into()).unwrap(),
+        kana: KanaTable::builtin(),
+        converter: mini_converter(),
+    }))
+}
+
 fn type_keys(s: &mut Session, notation: &str) -> String {
     parse_keys(notation)
         .unwrap()
@@ -539,6 +547,51 @@ mod converting {
         type_keys(&mut s, "KaKu");
         let r = press(&mut s, "<tab>");
         assert_eq!((r.handled, r.commit.as_str()), (false, "書く"));
+    }
+}
+
+mod keymap {
+    use super::*;
+
+    #[test]
+    fn a_rebound_action_loses_its_default_keys() {
+        let mut s = session_with_config("[keymap.converting]\nnext_candidate = [\"C-n\"]\n");
+        type_keys(&mut s, "Kanji<space>");
+        assert_eq!(press(&mut s, "<C-n>"), handled(""));
+        let list = s.view().candidates.expect("C-n opens the window");
+        assert_eq!(list.selected, 1);
+        let second = focused_text(&s);
+        let r = press(&mut s, "<space>");
+        assert_eq!((r.handled, r.commit), (false, second));
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn an_empty_list_unbinds_in_its_context_only() {
+        let mut s = session_with_config("[keymap.idle]\nascii_mode = []\n");
+        assert_eq!(type_keys(&mut s, "l"), "l");
+        assert_eq!(s.mode(), InputMode::Hiragana);
+        assert_eq!(type_keys(&mut s, "Kanal"), "かな");
+        assert_eq!(s.mode(), InputMode::Ascii);
+    }
+
+    #[test]
+    fn an_unbound_printable_key_commits_implicitly() {
+        let mut s = session_with_config("[keymap.converting]\nprev_candidate = [\"up\"]\n");
+        type_keys(&mut s, "Kanji<space>");
+        let first = focused_text(&s);
+        assert_eq!(type_keys(&mut s, "xa"), format!("{first}ぁ"));
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn hiragana_mode_has_no_default_key_in_idle() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "qn<C-j>"), "ン");
+        assert_eq!(s.mode(), InputMode::Katakana);
+        let mut s = session_with_config("[keymap.idle]\ncommit = []\nhiragana_mode = [\"C-j\"]\n");
+        assert_eq!(type_keys(&mut s, "qn<C-j>"), "ン");
+        assert_eq!(s.mode(), InputMode::Hiragana);
     }
 }
 

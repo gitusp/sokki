@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::keymap::{self, Keymap, KeymapError};
+
 /// XDG base directories for sokki. Each variable is honored only when it holds an absolute
 /// path, and the fallbacks are the XDG defaults on every OS, macOS included.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +32,11 @@ pub enum ConfigError {
     KanaRule {
         path: PathBuf,
         source: crate::kana::KanaRuleError,
+    },
+    #[error("{path}: {source}")]
+    Keymap {
+        path: PathBuf,
+        source: Box<KeymapError>,
     },
 }
 
@@ -70,26 +77,45 @@ impl Paths {
     }
 }
 
-/// `config.toml`. Every field is optional in the file.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
+/// Settings from `config.toml`, with defaults for what the file leaves out.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     /// File name of a kana rule file in the config directory, `kana-rule.conf` by default.
     /// The built-in table is used when the file does not exist.
     pub kana_rule: String,
     /// Candidates shown per page in the candidate window, 1 to 9 so that a digit picks each.
-    #[serde(deserialize_with = "page_size")]
     pub page_size: usize,
-    #[serde(skip)]
-    pub keymap: crate::keymap::Keymap,
+    /// The bindings in `keymap.toml` with the file's `[keymap.<context>]` tables over them.
+    pub keymap: Keymap,
+}
+
+/// `config.toml` as written. Every field is optional.
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ConfigFile {
+    kana_rule: String,
+    #[serde(deserialize_with = "page_size")]
+    page_size: usize,
+    keymap: keymap::Tables,
+}
+
+impl Default for ConfigFile {
+    fn default() -> Self {
+        ConfigFile {
+            kana_rule: "kana-rule.conf".into(),
+            page_size: 9,
+            keymap: keymap::Tables::new(),
+        }
+    }
 }
 
 impl Default for Config {
     fn default() -> Self {
+        let file = ConfigFile::default();
         Config {
-            kana_rule: "kana-rule.conf".into(),
-            page_size: 9,
-            keymap: crate::keymap::Keymap::default(),
+            kana_rule: file.kana_rule,
+            page_size: file.page_size,
+            keymap: Keymap::default(),
         }
     }
 }
@@ -100,10 +126,26 @@ impl Config {
         let path = paths.config_file();
         match read_optional(&path)? {
             None => Ok(Config::default()),
-            Some(text) => {
-                toml::from_str(&text).map_err(|source| ConfigError::Toml { path, source })
-            }
+            Some(text) => Config::parse(&text, path),
         }
+    }
+
+    /// Parses the text of `config.toml`. `path` names the file in errors.
+    pub(crate) fn parse(text: &str, path: PathBuf) -> Result<Self, ConfigError> {
+        let file: ConfigFile = match toml::from_str(text) {
+            Ok(file) => file,
+            Err(source) => return Err(ConfigError::Toml { path, source }),
+        };
+        let keymap =
+            Keymap::with_overrides(&file.keymap).map_err(|source| ConfigError::Keymap {
+                path,
+                source: Box::new(source),
+            })?;
+        Ok(Config {
+            kana_rule: file.kana_rule,
+            page_size: file.page_size,
+            keymap,
+        })
     }
 
     /// Reads the kana rule file named by `kana_rule`, or the built-in table when it does not exist.
@@ -140,6 +182,7 @@ fn read_optional(path: &std::path::Path) -> Result<Option<String>, ConfigError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::key::KeyParseError;
 
     #[test]
     fn xdg_variables_win_only_when_absolute() {
@@ -207,6 +250,85 @@ mod tests {
         assert!(matches!(Config::load(&ten), Err(ConfigError::Toml { .. })));
         let five = config_dir_with("five", &[("config.toml", "page_size = 5\n")]);
         assert_eq!(Config::load(&five).unwrap().page_size, 5);
+    }
+
+    fn keymap_error(name: &str, config: &str) -> KeymapError {
+        let paths = config_dir_with(name, &[("config.toml", config)]);
+        match Config::load(&paths) {
+            Err(ConfigError::Keymap { path, source }) => {
+                assert_eq!(path, paths.config_file());
+                *source
+            }
+            other => panic!("expected a keymap error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn keymap_entries_must_name_a_context_and_an_action_it_accepts() {
+        assert_eq!(
+            keymap_error("context", "[keymap.visual]\ncommit = [\"enter\"]\n"),
+            KeymapError::UnknownContext {
+                context: "visual".into()
+            }
+        );
+        assert_eq!(
+            keymap_error("action", "[keymap.idle]\nlaunch = [\"q\"]\n"),
+            KeymapError::UnknownAction {
+                context: "idle".into(),
+                action: "launch".into()
+            }
+        );
+        assert_eq!(
+            keymap_error("invalid", "[keymap.ascii]\nconvert = [\"space\"]\n"),
+            KeymapError::InvalidAction {
+                context: "ascii".into(),
+                action: "convert".into()
+            }
+        );
+    }
+
+    #[test]
+    fn keymap_keys_must_parse() {
+        assert_eq!(
+            keymap_error("key", "[keymap.converting]\nnext_candidate = [\"hyper\"]\n"),
+            KeymapError::BadKey {
+                context: "converting".into(),
+                action: "next_candidate".into(),
+                source: KeyParseError::UnknownKey("hyper".into()),
+            }
+        );
+        assert_eq!(
+            keymap_error(
+                "shifted",
+                "[keymap.converting]\nnext_candidate = [\"S-n\"]\n"
+            ),
+            KeymapError::BadKey {
+                context: "converting".into(),
+                action: "next_candidate".into(),
+                source: KeyParseError::ShiftedChar("S-n".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_key_bound_to_two_actions_in_one_context_is_an_error() {
+        assert_eq!(
+            keymap_error("conflict", "[keymap.converting]\ncommit = [\"space\"]\n"),
+            KeymapError::Conflict {
+                context: "converting".into(),
+                key: "space".into(),
+                first: "commit".into(),
+                second: "next_candidate".into(),
+            }
+        );
+        let moved = config_dir_with(
+            "moved",
+            &[(
+                "config.toml",
+                "[keymap.converting]\ncommit = [\"space\"]\nnext_candidate = [\"C-n\"]\n",
+            )],
+        );
+        assert!(Config::load(&moved).is_ok());
     }
 
     #[test]
