@@ -1,10 +1,18 @@
+mod state;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::config::{Config, ConfigError, Paths};
-use crate::convert::{Context, Converter};
+use crate::convert::{Context, Converter, History};
+use crate::dict::SystemDict;
 use crate::kana::KanaTable;
 use crate::key::KeyEvent;
 use crate::view::View;
+
+use state::{State, Step};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum InputMode {
@@ -30,16 +38,36 @@ pub enum EngineError {
     Config(#[from] ConfigError),
     #[error("{path}: {source}. Run `sokki dict build` first.")]
     Dict {
-        path: std::path::PathBuf,
+        path: PathBuf,
         source: crate::dict::DictError,
+    },
+    #[error("{path}: {source}")]
+    History {
+        path: PathBuf,
+        source: std::io::Error,
     },
 }
 
 impl Engine {
     /// Loads `config.toml`, the kana rule file, `system.dict`, and `history.tsv` from XDG paths.
     pub fn load(paths: &Paths) -> Result<Self, EngineError> {
-        let _ = paths;
-        todo!()
+        let config = Config::load(paths)?;
+        let kana = config.load_kana_table(paths)?;
+        let dict_path = paths.system_dict();
+        let dict = SystemDict::open(&dict_path).map_err(|source| EngineError::Dict {
+            path: dict_path,
+            source,
+        })?;
+        let history_path = paths.history_file();
+        let history = History::load(&history_path).map_err(|source| EngineError::History {
+            path: history_path.clone(),
+            source,
+        })?;
+        Ok(Engine {
+            config,
+            kana,
+            converter: Converter::new(dict, history, Some(history_path)),
+        })
     }
 }
 
@@ -55,6 +83,7 @@ pub struct Response {
 pub struct Session {
     engine: Arc<Engine>,
     mode: InputMode,
+    state: State,
     context: Context,
 }
 
@@ -63,17 +92,20 @@ impl Session {
         Session {
             engine,
             mode: InputMode::default(),
+            state: State::default(),
             context: Context::default(),
         }
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) -> Response {
-        let _ = (ev, &self.engine);
-        todo!()
+        let state = std::mem::take(&mut self.state);
+        let mut step = Step::new(&self.engine, &mut self.mode, &mut self.context);
+        self.state = step.key(state, ev);
+        step.out
     }
 
     pub fn view(&self) -> View {
-        todo!()
+        self.state.view(self.mode, self.engine.config.page_size)
     }
 
     pub fn mode(&self) -> InputMode {
@@ -83,13 +115,17 @@ impl Session {
     /// Switches mode, as from a frontend's mode menu or the JIS kana and eisu keys.
     /// Commits any composition first.
     pub fn set_mode(&mut self, mode: InputMode) -> Response {
-        let _ = mode;
-        todo!()
+        let response = self.flush();
+        self.mode = mode;
+        response
     }
 
     /// Commits whatever is being composed, as when the text field loses focus.
     pub fn flush(&mut self) -> Response {
-        todo!()
+        let state = std::mem::take(&mut self.state);
+        let mut step = Step::new(&self.engine, &mut self.mode, &mut self.context);
+        step.flush(state);
+        step.out
     }
 
     /// Forgets the left context, as after the user moves the caret with the mouse.

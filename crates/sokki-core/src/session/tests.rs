@@ -1,0 +1,581 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::convert::testing::mini_converter;
+use crate::key::parse_keys;
+use crate::view::{PreeditSpan, SpanStyle};
+
+fn session_with(kana: KanaTable) -> Session {
+    Session::new(Arc::new(Engine {
+        config: Config::default(),
+        kana,
+        converter: mini_converter(),
+    }))
+}
+
+fn session() -> Session {
+    session_with(KanaTable::builtin())
+}
+
+/// Feeds keys in `parse_keys` notation and returns everything committed.
+fn type_keys(s: &mut Session, notation: &str) -> String {
+    parse_keys(notation)
+        .unwrap()
+        .into_iter()
+        .map(|ev| s.handle_key(ev).commit)
+        .collect()
+}
+
+/// Feeds one key and returns the whole response.
+fn press(s: &mut Session, notation: &str) -> Response {
+    let [ev] = parse_keys(notation).unwrap()[..] else {
+        panic!("{notation} is not one key");
+    };
+    s.handle_key(ev)
+}
+
+fn handled(commit: &str) -> Response {
+    Response {
+        handled: true,
+        commit: commit.into(),
+    }
+}
+
+fn preedit(s: &Session) -> String {
+    s.view().preedit_text()
+}
+
+fn typed(notation: &str) -> String {
+    type_keys(&mut session(), notation)
+}
+
+mod idle {
+    use super::*;
+
+    #[test]
+    fn kana_commits_as_soon_as_romaji_resolves() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "ka"), "か");
+        assert_eq!(type_keys(&mut s, "n"), "");
+        assert_eq!(preedit(&s), "n");
+        assert_eq!(s.view().cursor, 1);
+        assert_eq!(type_keys(&mut s, "ji"), "んじ");
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn romaji_rules() {
+        assert_eq!(typed("kitte"), "きって");
+        assert_eq!(typed("kanji"), "かんじ");
+        assert_eq!(typed("konnnichiha"), "こんにちは");
+        assert_eq!(typed("kxa"), "ぁ");
+        assert_eq!(typed("1-,."), "1ー、。");
+    }
+
+    #[test]
+    fn katakana_and_halfwidth_modes() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "qkanji"), "カンジ");
+        assert_eq!(s.mode(), InputMode::Katakana);
+        assert_eq!(type_keys(&mut s, "qa"), "あ");
+        assert_eq!(s.mode(), InputMode::Hiragana);
+        assert_eq!(type_keys(&mut s, "<C-q>gakkou-"), "ｶﾞｯｺｳｰ");
+        assert_eq!(s.mode(), InputMode::HankakuKatakana);
+        assert_eq!(type_keys(&mut s, "<C-q>a"), "あ");
+    }
+
+    #[test]
+    fn mode_keys_commit_pending_romaji_first() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "nq"), "ん");
+        assert_eq!(s.mode(), InputMode::Katakana);
+        assert_eq!(type_keys(&mut s, "nl"), "ン");
+        assert_eq!(s.mode(), InputMode::Ascii);
+    }
+
+    #[test]
+    fn ascii_mode_passes_keys_until_ctrl_j() {
+        let mut s = session();
+        assert_eq!(press(&mut s, "l"), handled(""));
+        let r = press(&mut s, "a");
+        assert!(!r.handled);
+        assert_eq!(r.commit, "");
+        assert!(!press(&mut s, "K").handled);
+        assert!(press(&mut s, "<C-j>").handled);
+        assert_eq!(s.mode(), InputMode::Hiragana);
+        assert_eq!(type_keys(&mut s, "ka"), "か");
+    }
+
+    #[test]
+    fn zenkaku_mode_commits_fullwidth_until_ctrl_j() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "La1 !"), "ａ１\u{3000}！");
+        assert_eq!(s.mode(), InputMode::ZenkakuAscii);
+        assert!(!press(&mut s, "<enter>").handled);
+        assert_eq!(type_keys(&mut s, "<C-j>ka"), "か");
+    }
+
+    #[test]
+    fn ctrl_j_commits_pending_n_and_keeps_the_key() {
+        let mut s = session();
+        let r = press(&mut s, "n");
+        assert_eq!(r.commit, "");
+        let r = press(&mut s, "<C-j>");
+        assert_eq!(r, handled("ん"));
+    }
+
+    #[test]
+    fn other_keys_commit_pending_romaji_and_pass() {
+        let mut s = session();
+        type_keys(&mut s, "n");
+        let r = press(&mut s, "<enter>");
+        assert_eq!((r.handled, r.commit.as_str()), (false, "ん"));
+        type_keys(&mut s, "k");
+        let r = press(&mut s, "<space>");
+        assert_eq!((r.handled, r.commit.as_str()), (false, ""));
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn backspace_eats_pending_romaji_then_passes() {
+        let mut s = session();
+        type_keys(&mut s, "ky");
+        assert!(press(&mut s, "<bs>").handled);
+        assert_eq!(preedit(&s), "k");
+        assert!(press(&mut s, "<bs>").handled);
+        assert!(!press(&mut s, "<bs>").handled);
+    }
+
+    #[test]
+    fn a_command_key_that_continues_romaji_is_romaji() {
+        let table = KanaTable::parse("#!use-default\ngq,が<okuri>い\n").unwrap();
+        let mut s = session_with(table);
+        assert_eq!(type_keys(&mut s, "gq"), "がい");
+        assert_eq!(s.mode(), InputMode::Hiragana);
+    }
+
+    #[test]
+    fn set_mode_and_flush_commit_the_composition() {
+        let mut s = session();
+        type_keys(&mut s, "Kan");
+        assert_eq!(s.set_mode(InputMode::Katakana).commit, "かん");
+        assert_eq!(s.mode(), InputMode::Katakana);
+        type_keys(&mut s, "Kan");
+        assert_eq!(s.flush().commit, "カン");
+        assert_eq!(preedit(&s), "");
+    }
+}
+
+mod composing {
+    use super::*;
+
+    #[test]
+    fn uppercase_starts_composing() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "nKanj"), "ん");
+        let view = s.view();
+        assert_eq!(
+            view.preedit,
+            vec![PreeditSpan {
+                text: "▽かんj".into(),
+                style: SpanStyle::Input
+            }]
+        );
+        assert_eq!(view.cursor, 4);
+        assert_eq!(view.candidates, None);
+    }
+
+    #[test]
+    fn katakana_mode_shows_and_commits_katakana() {
+        let mut s = session();
+        type_keys(&mut s, "qKanji");
+        assert_eq!(preedit(&s), "▽カンジ");
+        assert_eq!(type_keys(&mut s, "<enter>"), "カンジ");
+    }
+
+    #[test]
+    fn enter_and_ctrl_j_commit_the_reading() {
+        assert_eq!(typed("Kanji<enter>"), "かんじ");
+        assert_eq!(typed("Kan<C-j>"), "かん");
+        assert_eq!(typed("<C-q>Gakkou<enter>"), "ｶﾞｯｺｳ");
+        let mut s = session();
+        assert!(press(&mut s, "K").handled);
+        assert!(press(&mut s, "<enter>").handled);
+    }
+
+    #[test]
+    fn q_commits_in_the_other_kana() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "Kanjiq"), "カンジ");
+        assert_eq!(s.mode(), InputMode::Hiragana);
+        assert_eq!(type_keys(&mut s, "qKanjiq"), "かんじ");
+        assert_eq!(s.mode(), InputMode::Katakana);
+    }
+
+    #[test]
+    fn ctrl_q_commits_halfwidth() {
+        assert_eq!(typed("Kanji<C-q>"), "ｶﾝｼﾞ");
+    }
+
+    #[test]
+    fn l_and_shift_l_commit_then_switch_mode() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "Kanal"), "かな");
+        assert_eq!(s.mode(), InputMode::Ascii);
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "KanaLa"), "かなａ");
+        assert_eq!(s.mode(), InputMode::ZenkakuAscii);
+    }
+
+    #[test]
+    fn escape_and_ctrl_g_discard() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "Kana<esc>"), "");
+        assert_eq!(preedit(&s), "");
+        assert_eq!(type_keys(&mut s, "Kana<C-g>a"), "あ");
+    }
+
+    #[test]
+    fn backspace_deletes_romaji_then_okurigana_then_reading() {
+        let mut s = session();
+        type_keys(&mut s, "KakiK");
+        assert_eq!(preedit(&s), "▽かき*k");
+        type_keys(&mut s, "<bs>");
+        assert_eq!(preedit(&s), "▽かき");
+        type_keys(&mut s, "<bs>");
+        assert_eq!(preedit(&s), "▽か");
+        assert!(press(&mut s, "<bs>").handled);
+        assert_eq!(preedit(&s), "");
+        assert_eq!(type_keys(&mut s, "a"), "あ");
+    }
+
+    #[test]
+    fn arrows_do_nothing() {
+        let mut s = session();
+        type_keys(&mut s, "Ka");
+        for key in ["<left>", "<right>", "<up>", "<down>", "<S-left>"] {
+            assert_eq!(press(&mut s, key), handled(""));
+        }
+        assert_eq!(preedit(&s), "▽か");
+    }
+
+    #[test]
+    fn uppercase_with_an_empty_reading_is_lowercase() {
+        let mut s = session();
+        type_keys(&mut s, "KK");
+        assert_eq!(preedit(&s), "▽っk");
+    }
+
+    #[test]
+    fn space_with_nothing_to_convert_returns_to_idle() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "K<space>"), "");
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn a_shift_rule_starts_composing() {
+        let table = KanaTable::parse("#!use-default\n+,<shift>;\n;,っ\n").unwrap();
+        let mut s = session_with(table);
+        type_keys(&mut s, "+");
+        assert_eq!(preedit(&s), "▽っ");
+    }
+
+    #[test]
+    fn other_keys_commit_the_reading_and_pass() {
+        let mut s = session();
+        type_keys(&mut s, "Kana");
+        let r = press(&mut s, "<tab>");
+        assert_eq!((r.handled, r.commit.as_str()), (false, "かな"));
+    }
+}
+
+fn span(text: &str, style: SpanStyle) -> PreeditSpan {
+    PreeditSpan {
+        text: text.into(),
+        style,
+    }
+}
+
+fn focused_text(s: &Session) -> String {
+    let view = s.view();
+    let focused = view.preedit.iter().find(|p| p.style == SpanStyle::Focused);
+    focused.expect("a focused bunsetsu").text.clone()
+}
+
+mod converting {
+    use super::*;
+    use SpanStyle::{Converted, Focused, Input};
+
+    #[test]
+    fn okurigana_converts_at_its_first_kana() {
+        let mut s = session();
+        type_keys(&mut s, "KaK");
+        assert_eq!(preedit(&s), "▽か*k");
+        type_keys(&mut s, "u");
+        let view = s.view();
+        assert_eq!(view.preedit, vec![span("▼", Input), span("書く", Focused)]);
+        assert_eq!(view.cursor, 3);
+        assert_eq!(view.candidates, None);
+        assert_eq!(type_keys(&mut s, "<enter>"), "書く");
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn small_tsu_okurigana_leaves_its_romaji_pending() {
+        let mut s = session();
+        type_keys(&mut s, "TukaT");
+        assert_eq!(preedit(&s), "▽つか*t");
+        type_keys(&mut s, "t");
+        assert_eq!(
+            s.view().preedit,
+            vec![span("▼", Input), span("使っ", Focused), span("t", Input)]
+        );
+        assert_eq!(type_keys(&mut s, "a"), "使った");
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn an_okuri_rule_splits_reading_and_okurigana() {
+        let table = KanaTable::parse("#!use-default\ngq,が<okuri>い\n").unwrap();
+        let mut s = session_with(table);
+        type_keys(&mut s, "NegQ");
+        assert_eq!(preedit(&s), "▼願い");
+        type_keys(&mut s, "<bs>");
+        assert_eq!(preedit(&s), "▽ねが*い");
+    }
+
+    #[test]
+    fn a_sentence_converts_into_bunsetsu() {
+        let mut s = session();
+        type_keys(&mut s, "Kyouhaiitenkidesune<space>");
+        let view = s.view();
+        assert_eq!(
+            view.preedit,
+            vec![
+                span("▼", Input),
+                span("今日は", Focused),
+                span("いい天気ですね", Converted),
+            ]
+        );
+        assert_eq!(view.cursor, 4);
+        assert_eq!(type_keys(&mut s, "<enter>"), "今日はいい天気ですね");
+    }
+
+    #[test]
+    fn candidate_moves_open_the_window() {
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space>");
+        let first = focused_text(&s);
+        assert_eq!(s.view().candidates, None);
+        type_keys(&mut s, "<space>");
+        let list = s.view().candidates.expect("the window opens");
+        assert_eq!((list.page, list.selected), (0, 1));
+        assert_eq!(list.items[0], first);
+        assert_eq!(focused_text(&s), list.items[1]);
+        let moves = [
+            ("<down>", 2),
+            ("<up>", 1),
+            ("<space>", 2),
+            ("x", 1),
+            ("<S-space>", 0),
+        ];
+        for (key, selected) in moves {
+            type_keys(&mut s, key);
+            let list = s.view().candidates.expect("the window stays open");
+            assert_eq!(list.selected, selected, "after {key}");
+            assert_eq!(focused_text(&s), list.items[selected]);
+        }
+    }
+
+    #[test]
+    fn the_previous_candidate_wraps_to_the_last() {
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space><up>");
+        let list = s.view().candidates.unwrap();
+        assert!(list.pages > 1);
+        assert_eq!(list.page, list.pages - 1);
+        assert_eq!(list.selected, list.items.len() - 1);
+        assert_eq!(&focused_text(&s), list.items.last().unwrap());
+        type_keys(&mut s, "<down>");
+        assert_eq!(s.view().candidates.unwrap().page, 0);
+    }
+
+    #[test]
+    fn digits_pick_from_an_open_window() {
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space><space>");
+        let items = s.view().candidates.unwrap().items;
+        assert_eq!(type_keys(&mut s, "3"), "");
+        assert_eq!(s.view().candidates, None);
+        assert_eq!(focused_text(&s), items[2]);
+        assert_eq!(type_keys(&mut s, "<enter>"), items[2]);
+    }
+
+    #[test]
+    fn a_digit_with_the_window_closed_commits() {
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space>");
+        let first = focused_text(&s);
+        assert_eq!(type_keys(&mut s, "1"), format!("{first}1"));
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn page_keys_turn_the_window() {
+        let mut s = Session::new(Arc::new(Engine {
+            config: Config {
+                page_size: 2,
+                ..Config::default()
+            },
+            kana: KanaTable::builtin(),
+            converter: mini_converter(),
+        }));
+        type_keys(&mut s, "Kanji<space><space>");
+        let list = s.view().candidates.unwrap();
+        assert_eq!((list.page, list.selected, list.items.len()), (0, 1, 2));
+        type_keys(&mut s, "<pagedown>");
+        let list = s.view().candidates.unwrap();
+        assert_eq!((list.page, list.selected), (1, 0));
+        type_keys(&mut s, "2");
+        assert_eq!(focused_text(&s), list.items[1]);
+        type_keys(&mut s, "<pageup>");
+        assert_eq!(s.view().candidates.unwrap().page, 0);
+    }
+
+    #[test]
+    fn arrows_move_focus_and_close_the_window() {
+        let mut s = session();
+        type_keys(&mut s, "Kyouhaiitenkidesune<space><space>");
+        type_keys(&mut s, "<right>");
+        let view = s.view();
+        assert_eq!(view.candidates, None);
+        assert_eq!(view.preedit[2].style, Focused);
+        let through_second: usize = view.preedit[..3]
+            .iter()
+            .map(|p| p.text.chars().count())
+            .sum();
+        assert_eq!(view.cursor, through_second);
+        type_keys(&mut s, "<right><right><right>");
+        assert_eq!(s.view().preedit.last().unwrap().style, Focused);
+        type_keys(&mut s, "<left><left><left><left>");
+        assert_eq!(s.view().preedit[1].style, Focused);
+    }
+
+    #[test]
+    fn shift_arrows_resize_the_focused_bunsetsu() {
+        let mut s = session();
+        type_keys(&mut s, "Watashinonamae<space><f6>");
+        assert_eq!(focused_text(&s), "わたしの");
+        type_keys(&mut s, "<S-left><f6>");
+        assert_eq!(focused_text(&s), "わたし");
+        type_keys(&mut s, "<right><f6>");
+        assert!(focused_text(&s).starts_with('の'));
+        type_keys(&mut s, "<left><S-right><S-right><f6>");
+        assert_eq!(focused_text(&s), "わたしのな");
+    }
+
+    #[test]
+    fn resizing_keeps_earlier_choices() {
+        let mut s = session();
+        type_keys(&mut s, "Watashinonamae<space><f7>");
+        type_keys(&mut s, "<right><S-left>");
+        assert_eq!(s.view().preedit[1].text, "ワタシノ");
+        assert_eq!(s.view().preedit[2].style, Focused);
+    }
+
+    #[test]
+    fn resizing_stops_at_the_edges() {
+        let mut s = session();
+        type_keys(&mut s, "E<space><S-left><S-right><f6>");
+        assert_eq!(focused_text(&s), "え");
+    }
+
+    #[test]
+    fn function_keys_pick_kana_forms() {
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space><f7>");
+        assert_eq!(focused_text(&s), "カンジ");
+        type_keys(&mut s, "<f8>");
+        assert_eq!(focused_text(&s), "ｶﾝｼﾞ");
+        type_keys(&mut s, "<f6>");
+        assert_eq!(focused_text(&s), "かんじ");
+        assert_eq!(type_keys(&mut s, "<f8><enter>"), "ｶﾝｼﾞ");
+    }
+
+    #[test]
+    fn escape_closes_the_window_then_returns_to_composing() {
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space><space><esc>");
+        assert_eq!(s.view().candidates, None);
+        assert!(preedit(&s).starts_with('▼'));
+        type_keys(&mut s, "<C-g>");
+        assert_eq!(preedit(&s), "▽かんじ");
+        assert_eq!(type_keys(&mut s, "<enter>"), "かんじ");
+    }
+
+    #[test]
+    fn backspace_returns_to_composing_with_the_okurigana() {
+        let mut s = session();
+        type_keys(&mut s, "TukaTt<bs>");
+        assert_eq!(preedit(&s), "▽つか*っt");
+        type_keys(&mut s, "a");
+        assert_eq!(preedit(&s), "▼使った");
+    }
+
+    #[test]
+    fn typing_commits_implicitly() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "KaKuKa"), "書く");
+        assert_eq!(preedit(&s), "▽か");
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "KaKu."), "書く。");
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "KaKul"), "書く");
+        assert_eq!(s.mode(), InputMode::Ascii);
+    }
+
+    #[test]
+    fn other_keys_commit_and_pass() {
+        let mut s = session();
+        type_keys(&mut s, "KaKu");
+        let r = press(&mut s, "<tab>");
+        assert_eq!((r.handled, r.commit.as_str()), (false, "書く"));
+    }
+}
+
+mod context {
+    use super::*;
+
+    fn left(s: &Session) -> String {
+        s.context.left().text.to_string()
+    }
+
+    #[test]
+    fn direct_kana_joins_the_converted_bunsetsu() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "E<space><enter>"), "絵");
+        assert_eq!(left(&s), "絵");
+        assert_eq!(type_keys(&mut s, "wo"), "を");
+        assert_eq!(left(&s), "絵を");
+    }
+
+    #[test]
+    fn keys_the_application_inserts_extend_the_context() {
+        let mut s = session();
+        type_keys(&mut s, "l");
+        assert!(!press(&mut s, "a").handled);
+        assert_eq!(left(&s), "a");
+    }
+
+    #[test]
+    fn other_passed_keys_reset_the_context() {
+        let mut s = session();
+        type_keys(&mut s, "E<space><enter>");
+        assert!(!press(&mut s, "<enter>").handled);
+        assert_eq!(left(&s), "");
+        type_keys(&mut s, "E<space><enter>");
+        s.reset_context();
+        assert_eq!(left(&s), "");
+    }
+}
