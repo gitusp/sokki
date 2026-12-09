@@ -278,25 +278,6 @@ fn learning_survives_a_save_and_load() {
 }
 
 #[test]
-fn commit_saves_the_history_once_the_interval_has_passed() {
-    let dir = TempDir::new();
-    let path = dir.path().join("history.tsv");
-    let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
-    let mut ctx = Context::default();
-    choose(&conv, &mut ctx, "かんじ", None, "漢字");
-    assert!(
-        !path.exists(),
-        "a commit right after loading does not write"
-    );
-
-    let backdated = Instant::now().checked_sub(SAVE_INTERVAL).unwrap();
-    conv.learning().last_save = backdated;
-    choose(&conv, &mut ctx, "かんじ", None, "幹事");
-    let loaded = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
-    assert_eq!(top(&loaded, &Context::default(), "かんじ", None), "幹事");
-}
-
-#[test]
 fn a_missing_history_file_is_an_empty_history() {
     let dir = TempDir::new();
     let history = History::load(&dir.path().join("none.tsv")).unwrap();

@@ -11,13 +11,10 @@ pub use history::History;
 use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use crate::dict::{PosId, SystemDict};
 use crate::kana::chars;
 use lattice::{Input, Lattice, Node, char_starts};
-
-const SAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -90,23 +87,15 @@ pub struct Request<'a> {
 
 pub struct Converter {
     dict: SystemDict,
-    learning: Mutex<Learning>,
+    history: Mutex<History>,
     history_path: Option<PathBuf>,
-}
-
-struct Learning {
-    history: History,
-    last_save: Instant,
 }
 
 impl Converter {
     pub fn new(dict: SystemDict, history: History, history_path: Option<PathBuf>) -> Self {
         Converter {
             dict,
-            learning: Mutex::new(Learning {
-                history,
-                last_save: Instant::now(),
-            }),
+            history: Mutex::new(history),
             history_path,
         }
     }
@@ -115,15 +104,14 @@ impl Converter {
         &self.dict
     }
 
-    fn learning(&self) -> MutexGuard<'_, Learning> {
-        self.learning.lock().unwrap_or_else(PoisonError::into_inner)
+    fn history(&self) -> MutexGuard<'_, History> {
+        self.history.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Segments `reading[from..]` into bunsetsu and ranks candidates for each one, using the left
     /// context, the neighbouring bunsetsu, and the learning history.
     pub fn convert(&self, req: &Request) -> Vec<Segment> {
-        let learning = self.learning();
-        let history = &learning.history;
+        let history = self.history();
         let at = char_starts(req.reading);
         let len = at.len() - 1;
         if req.from >= len {
@@ -137,7 +125,7 @@ impl Converter {
             left_text: req.left.text,
         };
         let solve = |okuri: Option<usize>| {
-            let lat = Lattice::build(&self.dict, history, &input, |node| {
+            let lat = Lattice::build(&self.dict, &history, &input, |node| {
                 let crosses = |at: usize| node.start < at && at < node.end;
                 first_end.is_none_or(|e| !crosses(e))
                     && okuri.is_none_or(|o| keeps_okuri(node, o, len, &req.reading[at[o]..]))
@@ -203,18 +191,11 @@ impl Converter {
     /// Learns the chosen candidates and advances `ctx` past them.
     /// Each pair is a segment's reading and the candidate the user committed for it.
     pub fn commit(&self, ctx: &mut Context, chosen: &[(&str, &Candidate)]) {
-        let mut learning = self.learning();
+        let mut history = self.history();
         for (reading, candidate) in chosen {
-            learning.history.record(&ctx.bunsetsu, reading, candidate);
+            history.record(&ctx.bunsetsu, reading, candidate);
             ctx.bunsetsu.clone_from(&candidate.surface);
             ctx.rid = candidate.rid;
-        }
-        let Some(path) = &self.history_path else {
-            return;
-        };
-        if learning.last_save.elapsed() >= SAVE_INTERVAL {
-            learning.last_save = Instant::now();
-            let _ = learning.history.save(path);
         }
     }
 
@@ -241,8 +222,8 @@ impl Converter {
             from: 0,
             left_text: &ctx.bunsetsu,
         };
-        let learning = self.learning();
-        let lat = Lattice::build(&self.dict, &learning.history, &input, |node| {
+        let history = self.history();
+        let lat = Lattice::build(&self.dict, &history, &input, |node| {
             node.surface == text[text_at[node.start]..text_at[node.end]]
         });
         let path = lat
@@ -271,10 +252,8 @@ impl Converter {
     }
 
     pub fn save_history(&self) -> std::io::Result<()> {
-        let mut learning = self.learning();
-        learning.last_save = Instant::now();
         match &self.history_path {
-            Some(path) => learning.history.save(path),
+            Some(path) => self.history().save(path),
             None => Ok(()),
         }
     }
