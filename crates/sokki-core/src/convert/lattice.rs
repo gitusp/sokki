@@ -136,6 +136,15 @@ impl<'a> Lattice<'a> {
             }
         }
 
+        // As Mozc's ApplyPrefixSuffixPenalty: the input should not start or end mid-bunsetsu.
+        for node in &mut nodes {
+            if node.start == input.from {
+                node.cost += dict.prefix_penalty(node.lid);
+            }
+            if node.end == len {
+                node.cost += dict.suffix_penalty(node.rid);
+            }
+        }
         let mut ending_at = vec![Vec::new(); len + 1];
         for (k, node) in nodes.iter().enumerate() {
             ending_at[node.end].push(k);
