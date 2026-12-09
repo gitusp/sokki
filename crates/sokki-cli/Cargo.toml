@@ -11,4 +11,5 @@ name = "sokki"
 path = "src/main.rs"
 
 [dependencies]
+crossterm = "0.29"
 sokki-core.workspace = true
