@@ -3,52 +3,37 @@ use std::borrow::Cow;
 use super::history::History;
 use crate::dict::{PosId, SystemDict};
 
-/// Cost of a node for a character no other node starts at: above every Mozc word cost, so a
-/// path takes one only where nothing else reaches.
 const UNKNOWN_COST: i32 = 20_000;
-/// Taken off a learned (reading, surface) node's cost.
 const UNIGRAM_DISCOUNT: i32 = 3_000;
-/// Taken off further when the pair was learned after the same left bunsetsu.
 const BIGRAM_DISCOUNT: i32 = 3_000;
 
 pub(crate) const INFINITE: i32 = i32::MAX / 2;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Node<'a> {
-    /// Char offsets into the whole reading.
     pub start: usize,
     pub end: usize,
     pub lid: PosId,
     pub rid: PosId,
-    /// What the search pays: the word cost less any learning discount.
     pub cost: i32,
-    /// The word cost before learning, which is what a committed candidate records.
     pub base_cost: i32,
     pub surface: Cow<'a, str>,
 }
 
-/// Nodes over `reading[from..]`, in order of start.
 pub(crate) struct Lattice<'a> {
     pub nodes: Vec<Node<'a>>,
-    /// Node indices by end offset.
     pub ending_at: Vec<Vec<usize>>,
     pub from: usize,
-    /// Char count of the whole reading.
     pub len: usize,
 }
 
-/// What the lattice is built over.
 pub(crate) struct Input<'a> {
-    /// Hiragana, for dictionary and history lookups.
     pub reading: &'a str,
-    /// Same char count as `reading`; unknown nodes take their surface from it.
     pub text: &'a str,
     pub from: usize,
-    /// Surface of the bunsetsu just before `from`, for bigram discounts.
     pub left_text: &'a str,
 }
 
-/// Byte offset of each char, plus the end.
 pub(crate) fn char_starts(s: &str) -> Vec<usize> {
     s.char_indices()
         .map(|(b, _)| b)
@@ -57,9 +42,6 @@ pub(crate) fn char_starts(s: &str) -> Vec<usize> {
 }
 
 impl<'a> Lattice<'a> {
-    /// Nodes from the dictionary and the learned history at every position from `from`, plus
-    /// an unknown node wherever no other node starts, so a path always exists unless `keep`
-    /// rejects the unknown node too. `keep` filters every node.
     pub fn build(
         dict: &'a SystemDict,
         history: &History,
@@ -157,7 +139,6 @@ impl<'a> Lattice<'a> {
         }
     }
 
-    /// The cheapest path from a left context ending in `left_rid` to EOS, as node indices.
     pub fn best_path(&self, dict: &SystemDict, left_rid: PosId) -> Option<Vec<usize>> {
         let nodes = &self.nodes;
         let mut best = vec![INFINITE; nodes.len()];

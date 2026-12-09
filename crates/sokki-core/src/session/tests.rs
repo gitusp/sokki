@@ -17,7 +17,6 @@ fn session() -> Session {
     session_with(KanaTable::builtin())
 }
 
-/// Feeds keys in `parse_keys` notation and returns everything committed.
 fn type_keys(s: &mut Session, notation: &str) -> String {
     parse_keys(notation)
         .unwrap()
@@ -26,7 +25,6 @@ fn type_keys(s: &mut Session, notation: &str) -> String {
         .collect()
 }
 
-/// Feeds one key and returns the whole response.
 fn press(s: &mut Session, notation: &str) -> Response {
     let [ev] = parse_keys(notation).unwrap()[..] else {
         panic!("{notation} is not one key");

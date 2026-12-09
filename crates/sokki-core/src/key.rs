@@ -113,7 +113,6 @@ fn parse_named(name: &str) -> Result<KeyEvent, KeyParseError> {
     Ok(KeyEvent { key, mods })
 }
 
-/// Strips one `S-`, `C-`, `A-`, or `M-` prefix that has a key name after it.
 fn strip_modifier<'a>(name: &'a str, mods: &mut Modifiers) -> Option<&'a str> {
     let (prefix, rest) = name.split_at_checked(2)?;
     let flag = match prefix {

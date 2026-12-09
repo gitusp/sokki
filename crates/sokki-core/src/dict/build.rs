@@ -7,7 +7,6 @@ use super::{
     BuildStats, DictError, ENTRY_LEN, HEADER_LEN, MAGIC, MozcSource, PosId, SECTIONS, VERSION,
 };
 
-/// The POS that characters no entry covers are given.
 const UNKNOWN_POS: &str = "名詞,一般,*,*,*,*,*";
 
 struct Word<'s> {
@@ -99,7 +98,6 @@ pub fn build(src: &MozcSource, out: &mut impl Write) -> Result<BuildStats, DictE
     })
 }
 
-/// POS names indexed by id. Ids must count up from 0.
 fn parse_id_def(text: &str) -> Result<Vec<&str>, DictError> {
     let mut names = Vec::new();
     for (i, line) in text.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
@@ -119,7 +117,6 @@ fn parse_id_def(text: &str) -> Result<Vec<&str>, DictError> {
 }
 
 /// The size `n`, then `n * n` costs, with the cost for (`rid`, `lid`) at `rid * n + lid`.
-/// Returns the i16 costs as little-endian bytes, with (0, 0) set to 0.
 fn parse_matrix(text: &str, n: usize) -> Result<Vec<u8>, DictError> {
     const FILE: &str = "connection_single_column.txt";
     let mut lines = text.lines().enumerate().filter(|(_, l)| !l.is_empty());
@@ -182,7 +179,6 @@ fn parse_dictionaries(texts: &[String], n: usize) -> Result<Vec<Word<'_>>, DictE
     Ok(words)
 }
 
-/// Non-empty lines that do not start with `#`, with 1-based line numbers.
 fn rule_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.lines()
         .enumerate()
@@ -190,7 +186,6 @@ fn rule_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
         .map(|(i, l)| (i + 1, l))
 }
 
-/// Python's `re.match(regexp, s)`: anchored at the start only.
 fn python_match(file: &str, line: usize, regexp: &str) -> Result<Regex, DictError> {
     Regex::new(&format!("^(?:{regexp})")).map_err(|e| source_error(file, line, e.to_string()))
 }
@@ -221,7 +216,6 @@ fn boundary_table(text: &str, names: &[&str]) -> Result<Vec<u8>, DictError> {
         sides.push((side(left)?, side(right)?));
     }
 
-    // For each id, the set of rules whose left (or right) pattern matches its POS name.
     let words = results.len().div_ceil(64).max(1);
     let mut left = vec![0u64; n * words];
     let mut right = vec![0u64; n * words];

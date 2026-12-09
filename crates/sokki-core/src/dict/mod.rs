@@ -219,7 +219,6 @@ impl SystemDict {
         }
     }
 
-    /// Entries are checked as they are read, so a damaged file loses entries instead of panicking.
     fn for_each_entry<'a>(&'a self, packed: u64, mut f: impl FnMut(Entry<'a>)) {
         let data = self.data();
         let entries = &data[self.entries.clone()];
@@ -251,8 +250,6 @@ impl SystemDict {
         }
     }
 
-    /// An id outside this dictionary, as from a history learned with another build, is read as
-    /// BOS/EOS.
     fn id(&self, id: PosId) -> usize {
         if usize::from(id) < self.pos_count {
             usize::from(id)

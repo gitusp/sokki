@@ -16,8 +16,6 @@ fn load_engine() -> Result<Engine, String> {
     Engine::load(&paths).map_err(|e| e.to_string())
 }
 
-/// `sokki keys <notation> [--trace]`: feeds keys to a session and prints what it committed and
-/// the view it ends with, or the view after every key with `--trace`.
 pub fn keys(args: &[String]) -> Result<(), String> {
     let (notation, trace) = match args {
         [notation] => (notation, false),
@@ -46,8 +44,6 @@ pub fn keys(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// One line for a view: the mode, the preedit with the focused bunsetsu in brackets and `|`
-/// between other bunsetsu, and the candidate window.
 fn describe(view: &View) -> String {
     let mut line = format!("{} ", mode_label(view.mode));
     let mut previous = None;
@@ -85,8 +81,6 @@ fn mode_label(mode: InputMode) -> &'static str {
     }
 }
 
-/// `sokki repl`: types into a session in raw mode until Ctrl+C or Ctrl+D, then saves the
-/// learning history.
 pub fn repl(args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
         return Err("usage: sokki repl".into());
@@ -101,7 +95,6 @@ pub fn repl(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("saving the history: {e}"))
 }
 
-/// Runs `f` in raw mode on the alternate screen, restoring the terminal however `f` ends.
 fn with_raw_terminal<T>(f: impl FnOnce(&mut io::Stdout) -> io::Result<T>) -> io::Result<T> {
     let mut out = io::stdout();
     terminal::enable_raw_mode()?;
@@ -122,7 +115,6 @@ fn with_raw_terminal<T>(f: impl FnOnce(&mut io::Stdout) -> io::Result<T>) -> io:
     result
 }
 
-/// The key loop. Returns the text typed into the pretend text field.
 fn run(session: &mut Session, out: &mut impl Write) -> io::Result<String> {
     let mut text = String::new();
     let mut last = String::new();
@@ -153,7 +145,6 @@ fn run(session: &mut Session, out: &mut impl Write) -> io::Result<String> {
     }
 }
 
-/// What the pretend text field does with a key the session passes on.
 fn insert(text: &mut String, ev: KeyEvent) {
     let plain = !(ev.mods.ctrl || ev.mods.alt || ev.mods.cmd);
     match ev.key {

@@ -82,8 +82,7 @@ def main():
             f.write("%d %s\n" % (i, names[old]))
 
     # The submatrix is binary, little-endian i16: the size N, then the N * N
-    # costs in connection_single_column.txt order. As text it would be most
-    # of the fixture.
+    # costs in connection_single_column.txt order.
     column = read_lines(os.path.join(mozc, "connection_single_column.txt"))
     size = int(column[0])
     costs = [len(used)] + [int(column[1 + rid * size + lid])
