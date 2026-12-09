@@ -68,6 +68,12 @@ fn top(conv: &Converter, ctx: &Context, reading: &str, okuri: Option<usize>) -> 
 }
 
 #[test]
+fn one_converter_serves_sessions_on_any_thread() {
+    fn shareable<T: Send + Sync>() {}
+    shareable::<Converter>();
+}
+
+#[test]
 fn a_sentence_splits_into_bunsetsu_with_the_best_surface_first() {
     let conv = mini_converter();
     type Bunsetsu = (usize, usize, &'static str);
@@ -154,6 +160,29 @@ fn a_span_the_user_sized_may_hold_several_bunsetsu() {
 }
 
 #[test]
+fn a_span_the_user_sized_comes_back_whole_next_time() {
+    let conv = mini_converter();
+    let mut ctx = Context::default();
+    let sized = conv.convert(&Request {
+        first_end: Some(7),
+        ..request("がっこうにいく", START)
+    });
+    conv.commit(&mut ctx, &[("がっこうにいく", &sized[0].candidates[0])]);
+    let next = conv.convert(&request("がっこうにいく", START));
+    assert_eq!(tops(&next), [(0, 7, "学校に行く")]);
+}
+
+#[test]
+fn a_candidate_never_spans_two_bunsetsu() {
+    let conv = mini_converter();
+    let segments = conv.convert(&request("きょうはいいてんきですね", START));
+    let list = surfaces(&segments[1]);
+    // いい天気 is one dictionary entry; いい + 転機 has a boundary between the words.
+    assert!(list.contains(&"良い天気ですね"), "{list:?}");
+    assert!(!list.contains(&"いい転機ですね"), "{list:?}");
+}
+
+#[test]
 fn okurigana_stays_kana_at_the_end_of_the_word() {
     let conv = mini_converter();
     let segments = conv.convert(&Request {
@@ -235,22 +264,39 @@ fn learning_survives_a_save_and_load() {
     let dir = TempDir::new();
     let path = dir.path().join("sub").join("history.tsv");
     let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
+    // The file is tab-separated, so a left bunsetsu holding a tab and a newline tests escaping.
+    let left = "tab\tand\nline";
     let mut ctx = Context::default();
-    conv.commit_direct(&mut ctx, "tab\there");
+    conv.commit_direct(&mut ctx, left);
     choose(&conv, &mut ctx, "かく", Some(1), "描く");
     ctx.reset();
-    choose(&conv, &mut ctx, "かんじ", None, "幹事");
+    choose(&conv, &mut ctx, "かく", Some(1), "欠く");
     conv.save_history().unwrap();
 
     let loaded = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
-    let mut after_tab = Context::default();
-    loaded.commit_direct(&mut after_tab, "tab\there");
+    assert_eq!(top(&loaded, &Context::default(), "かく", Some(1)), "欠く");
+    let mut after = Context::default();
+    loaded.commit_direct(&mut after, left);
+    assert_eq!(top(&loaded, &after, "かく", Some(1)), "描く");
+}
+
+#[test]
+fn commit_saves_the_history_once_the_interval_has_passed() {
+    let dir = TempDir::new();
+    let path = dir.path().join("history.tsv");
+    let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
+    let mut ctx = Context::default();
+    choose(&conv, &mut ctx, "かんじ", None, "漢字");
+    assert!(
+        !path.exists(),
+        "a commit right after loading does not write"
+    );
+
+    let backdated = Instant::now().checked_sub(SAVE_INTERVAL).unwrap();
+    conv.learning().last_save = backdated;
+    choose(&conv, &mut ctx, "かんじ", None, "幹事");
+    let loaded = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
     assert_eq!(top(&loaded, &Context::default(), "かんじ", None), "幹事");
-    let list = loaded.convert(&Request {
-        okuri: Some(1),
-        ..request("かく", after_tab.left())
-    });
-    assert_eq!(surfaces(&list[0])[0], "描く");
 }
 
 #[test]

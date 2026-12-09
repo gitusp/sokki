@@ -9,6 +9,12 @@ use crate::dict::{PosId, SystemDict};
 const MAX_CANDIDATES: usize = 50;
 /// Partial paths popped per bunsetsu before giving up on more.
 const MAX_POPS: usize = 5_000;
+// Mozc's CandidateFilter thresholds. A candidate goes when its inner connections cost far more
+// than the best candidate's, or when both its cost and its inner connections do.
+const MIN_COST: i32 = 100;
+const COST_OFFSET: i32 = 6907;
+const STRUCTURE_OFFSET: i32 = 3453;
+const MIN_STRUCTURE_OFFSET: i32 = 1151;
 
 /// One bunsetsu `start..end` of a lattice and what surrounds it.
 pub(crate) struct Span {
@@ -31,9 +37,19 @@ struct Partial {
     cost: i32,
 }
 
+/// A complete path through the bunsetsu.
+struct Found {
+    /// Full path cost, with `boundary.def` penalties for the bunsetsu's ends.
+    rank: i32,
+    /// Sum of the connections between the path's words.
+    structure: i32,
+    candidate: Candidate,
+}
+
 /// Distinct surfaces for one bunsetsu, cheapest first. A forward pass gives each node the exact
 /// cheapest cost from the left context; A* then walks back from the right end with that as the
-/// heuristic, so complete paths come out in cost order. Ranking adds `boundary.def` penalties.
+/// heuristic, so complete paths come out in cost order. Ranking adds `boundary.def` penalties,
+/// and multi-word paths far worse than the best are dropped, as Mozc's CandidateFilter does.
 pub(crate) fn candidates(lat: &Lattice, dict: &SystemDict, span: &Span) -> Vec<Candidate> {
     let nodes = &lat.nodes;
     let inside = |k: usize| nodes[k].start >= span.start && nodes[k].end <= span.end;
@@ -68,7 +84,7 @@ pub(crate) fn candidates(lat: &Lattice, dict: &SystemDict, span: &Span) -> Vec<C
         }
     }
 
-    let mut found: Vec<(i32, Candidate)> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut pops = 0;
     while let Some(Reverse((total, i))) = queue.pop() {
@@ -78,15 +94,20 @@ pub(crate) fn candidates(lat: &Lattice, dict: &SystemDict, span: &Span) -> Vec<C
         }
         let k = partials[i].node;
         if nodes[k].start == span.start {
-            let candidate = complete(lat, dict, &partials, i);
+            let (candidate, structure) = complete(lat, dict, &partials, i);
             let rank =
                 total + dict.prefix_penalty(candidate.lid) + dict.suffix_penalty(candidate.rid);
-            match seen.get(&candidate.surface) {
-                Some(&j) if found[j].0 <= rank => {}
-                Some(&j) => found[j] = (rank, candidate),
+            let path = Found {
+                rank,
+                structure,
+                candidate,
+            };
+            match seen.get(&path.candidate.surface) {
+                Some(&j) if found[j].rank <= rank => {}
+                Some(&j) => found[j] = path,
                 None => {
-                    seen.insert(candidate.surface.clone(), found.len());
-                    found.push((rank, candidate));
+                    seen.insert(path.candidate.surface.clone(), found.len());
+                    found.push(path);
                 }
             }
             continue;
@@ -104,35 +125,49 @@ pub(crate) fn candidates(lat: &Lattice, dict: &SystemDict, span: &Span) -> Vec<C
             }
         }
     }
-    found.sort_by_key(|(rank, _)| *rank);
-    found.into_iter().map(|(_, c)| c).collect()
+    found.sort_by_key(|f| f.rank);
+    let Some(top) = found.first() else {
+        return Vec::new();
+    };
+    let (top_rank, top_structure) = (top.rank.max(MIN_COST), top.structure.max(MIN_COST));
+    found
+        .into_iter()
+        .filter(|f| {
+            f.structure <= top_structure.max(MIN_STRUCTURE_OFFSET) + STRUCTURE_OFFSET
+                && (f.rank <= top_rank + COST_OFFSET
+                    || f.structure <= top_structure + MIN_STRUCTURE_OFFSET)
+        })
+        .map(|f| f.candidate)
+        .collect()
 }
 
-/// The candidate for the complete path that starts at partial `i`. Its cost is the word costs
-/// before learning plus the connections inside the bunsetsu.
-fn complete(lat: &Lattice, dict: &SystemDict, partials: &[Partial], i: usize) -> Candidate {
+/// The candidate for the complete path that starts at partial `i`, and the path's structure
+/// cost. The candidate's cost is the word costs before learning plus the structure cost.
+fn complete(lat: &Lattice, dict: &SystemDict, partials: &[Partial], i: usize) -> (Candidate, i32) {
     let nodes = &lat.nodes;
     let first = &nodes[partials[i].node];
     let mut surface = String::new();
-    let mut cost = 0;
+    let mut words = 0;
+    let mut structure = 0;
     let mut rid = first.rid;
     let mut at = Some(i);
     let mut prev: Option<usize> = None;
     while let Some(j) = at {
         let node = &nodes[partials[j].node];
         if let Some(p) = prev {
-            cost += dict.connection(nodes[p].rid, node.lid);
+            structure += dict.connection(nodes[p].rid, node.lid);
         }
         surface.push_str(&node.surface);
-        cost += node.base_cost;
+        words += node.base_cost;
         rid = node.rid;
         prev = Some(partials[j].node);
         at = partials[j].next;
     }
-    Candidate {
+    let candidate = Candidate {
         surface,
         lid: first.lid,
         rid,
-        cost,
-    }
+        cost: words + structure,
+    };
+    (candidate, structure)
 }
