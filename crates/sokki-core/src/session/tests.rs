@@ -616,39 +616,3 @@ mod keymap {
         assert_eq!(s.mode(), InputMode::Hiragana);
     }
 }
-
-mod context {
-    use super::*;
-
-    fn left(s: &Session) -> String {
-        s.context.left().text.to_string()
-    }
-
-    #[test]
-    fn direct_kana_joins_the_converted_bunsetsu() {
-        let mut s = session();
-        assert_eq!(type_keys(&mut s, "E<space><enter>"), "絵");
-        assert_eq!(left(&s), "絵");
-        assert_eq!(type_keys(&mut s, "wo"), "を");
-        assert_eq!(left(&s), "絵を");
-    }
-
-    #[test]
-    fn keys_the_application_inserts_extend_the_context() {
-        let mut s = session();
-        type_keys(&mut s, "l");
-        assert!(!press(&mut s, "a").handled);
-        assert_eq!(left(&s), "a");
-    }
-
-    #[test]
-    fn other_passed_keys_reset_the_context() {
-        let mut s = session();
-        type_keys(&mut s, "E<space><enter>");
-        assert!(!press(&mut s, "<enter>").handled);
-        assert_eq!(left(&s), "");
-        type_keys(&mut s, "E<space><enter>");
-        s.reset_context();
-        assert_eq!(left(&s), "");
-    }
-}

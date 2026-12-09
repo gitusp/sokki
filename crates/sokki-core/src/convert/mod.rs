@@ -43,27 +43,6 @@ pub struct Left<'a> {
     pub rid: PosId,
 }
 
-/// Committed text to the left of the cursor, as the converter understands it. Owned by a session.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Context {
-    bunsetsu: String,
-    rid: PosId,
-}
-
-impl Context {
-    pub fn left(&self) -> Left<'_> {
-        Left {
-            text: &self.bunsetsu,
-            rid: self.rid,
-        }
-    }
-
-    /// Forgets the left context, as after a focus change or a cursor jump.
-    pub fn reset(&mut self) {
-        *self = Context::default();
-    }
-}
-
 impl Candidate {
     pub fn as_left(&self) -> Left<'_> {
         Left {
@@ -120,7 +99,6 @@ impl Converter {
         let first_end = req.first_end.filter(|&e| e > req.from && e <= len);
         let input = Input {
             reading: req.reading,
-            text: req.reading,
             from: req.from,
             left_text: req.left.text,
         };
@@ -188,67 +166,16 @@ impl Converter {
         segments
     }
 
-    /// Learns the chosen candidates and advances `ctx` past them.
-    /// Each pair is a segment's reading and the candidate the user committed for it.
-    pub fn commit(&self, ctx: &mut Context, chosen: &[(&str, &Candidate)]) {
+    /// Learns the chosen candidates. Each pair is a segment's reading and the candidate the user
+    /// committed for it. `left` is the surface of the bunsetsu before the first segment, the
+    /// bigram key for it. It is empty at the start of text.
+    pub fn commit(&self, left: &str, chosen: &[(&str, &Candidate)]) {
         let mut history = self.history();
+        let mut prev = left;
         for (reading, candidate) in chosen {
-            history.record(&ctx.bunsetsu, reading, candidate);
-            ctx.bunsetsu.clone_from(&candidate.surface);
-            ctx.rid = candidate.rid;
+            history.record(prev, reading, candidate);
+            prev = &candidate.surface;
         }
-    }
-
-    /// Advances `ctx` past text the user typed without converting, such as kana or ASCII.
-    ///
-    /// Kana is analyzed with nodes whose surface is the kana itself. If it joins the previous
-    /// bunsetsu (no boundary between them), it is appended to it, as `を` after `絵` gives
-    /// `絵を`. Otherwise its last bunsetsu replaces the context. Other text becomes the context
-    /// with right id 0, like the start of input.
-    pub fn commit_direct(&self, ctx: &mut Context, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        if !text.chars().all(is_kana) {
-            ctx.bunsetsu = text.to_string();
-            ctx.rid = 0;
-            return;
-        }
-        let reading = chars::kata_to_hira(text);
-        let text_at = char_starts(text);
-        let input = Input {
-            reading: &reading,
-            text,
-            from: 0,
-            left_text: &ctx.bunsetsu,
-        };
-        let history = self.history();
-        let lat = Lattice::build(&self.dict, &history, &input, |node| {
-            node.surface == text[text_at[node.start]..text_at[node.end]]
-        });
-        let path = lat
-            .best_path(&self.dict, ctx.rid)
-            .expect("unknown nodes leave no position without a path");
-        let nodes = &lat.nodes;
-        let mut joins =
-            !ctx.bunsetsu.is_empty() && !self.dict.is_boundary(ctx.rid, nodes[path[0]].lid);
-        let mut last_start = 0;
-        for pair in path.windows(2) {
-            if self
-                .dict
-                .is_boundary(nodes[pair[0]].rid, nodes[pair[1]].lid)
-            {
-                joins = false;
-                last_start = nodes[pair[1]].start;
-            }
-        }
-        let rid = nodes[*path.last().unwrap()].rid;
-        if joins {
-            ctx.bunsetsu.push_str(text);
-        } else {
-            ctx.bunsetsu = text[text_at[last_start]..].to_string();
-        }
-        ctx.rid = rid;
     }
 
     pub fn save_history(&self) -> std::io::Result<()> {
@@ -279,8 +206,4 @@ fn add_kana(candidates: &mut Vec<Candidate>, reading: &str, unknown_id: PosId) {
             });
         }
     }
-}
-
-fn is_kana(c: char) -> bool {
-    matches!(c, '\u{3041}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}')
 }

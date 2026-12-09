@@ -212,11 +212,6 @@ impl SokkiSession {
     pub fn flush(&self) -> Response {
         self.session().flush().into()
     }
-
-    /// Forgets the left context, as after the caret moves.
-    pub fn reset_context(&self) {
-        self.session().reset_context()
-    }
 }
 
 impl SokkiSession {

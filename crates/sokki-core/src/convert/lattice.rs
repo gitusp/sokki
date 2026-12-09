@@ -29,7 +29,6 @@ pub(crate) struct Lattice<'a> {
 
 pub(crate) struct Input<'a> {
     pub reading: &'a str,
-    pub text: &'a str,
     pub from: usize,
     pub left_text: &'a str,
 }
@@ -50,9 +49,7 @@ impl<'a> Lattice<'a> {
     ) -> Self {
         let reading = input.reading;
         let at = char_starts(reading);
-        let text_at = char_starts(input.text);
         let len = at.len() - 1;
-        debug_assert_eq!(text_at.len(), at.len());
         let mut char_of_byte = vec![usize::MAX; reading.len() + 1];
         for (c, &b) in at.iter().enumerate() {
             char_of_byte[b] = c;
@@ -112,7 +109,7 @@ impl<'a> Lattice<'a> {
                     rid: id,
                     cost: UNKNOWN_COST,
                     base_cost: UNKNOWN_COST,
-                    surface: Cow::Borrowed(&input.text[text_at[start]..text_at[start + 1]]),
+                    surface: Cow::Borrowed(&reading[at[start]..at[start + 1]]),
                 };
                 push(node, &mut nodes);
             }
