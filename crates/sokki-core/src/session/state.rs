@@ -1,6 +1,7 @@
 use crate::convert::{Candidate, Context, Request, Segment};
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
+use crate::keymap::{self, Action};
 use crate::view::{CandidateList, PreeditSpan, SpanStyle, View};
 
 use super::{Engine, InputMode, Response};
@@ -58,34 +59,22 @@ enum Form {
     Hankaku,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mods {
-    None,
-    Shift,
-    Ctrl,
-    Other,
-}
-
-fn split(ev: KeyEvent) -> (Key, Mods) {
-    let m = ev.mods;
-    let shift = m.shift && !matches!(ev.key, Key::Char(_));
-    let mods = match (m.alt || m.cmd, m.ctrl, shift) {
-        (true, _, _) | (false, true, true) => Mods::Other,
-        (false, true, false) => Mods::Ctrl,
-        (false, false, true) => Mods::Shift,
-        (false, false, false) => Mods::None,
-    };
-    match (ev.key, mods) {
-        (Key::Char(c), Mods::Ctrl) => (Key::Char(c.to_ascii_lowercase()), mods),
-        (key, _) => (key, mods),
+/// A character typed with no Ctrl, Alt, or Cmd. Its case carries Shift.
+fn plain_char(ev: KeyEvent) -> Option<char> {
+    match keymap::normalize(ev) {
+        KeyEvent {
+            key: Key::Char(c),
+            mods,
+        } if mods == Default::default() && !c.is_control() => Some(c),
+        _ => None,
     }
 }
 
 fn printable(ev: KeyEvent) -> Option<char> {
-    match split(ev) {
-        (Key::Char(c), Mods::None) if !c.is_control() => Some(c),
-        (Key::Space, Mods::None | Mods::Shift) => Some(' '),
-        _ => None,
+    let m = ev.mods;
+    match ev.key {
+        Key::Space if !(m.ctrl || m.alt || m.cmd) => Some(' '),
+        _ => plain_char(ev),
     }
 }
 
@@ -137,151 +126,161 @@ impl<'a> Step<'a> {
     }
 
     fn ascii(&mut self, ev: KeyEvent) -> State {
-        match split(ev) {
-            (Key::Char('j'), Mods::Ctrl) => *self.mode = InputMode::Hiragana,
+        match self.action(keymap::Context::Ascii, ev) {
+            Some(Action::HiraganaMode) => *self.mode = InputMode::Hiragana,
             _ => self.pass(ev),
         }
         State::default()
     }
 
     fn zenkaku(&mut self, ev: KeyEvent) -> State {
-        match split(ev) {
-            (Key::Char('j'), Mods::Ctrl) => *self.mode = InputMode::Hiragana,
-            (Key::Char(c), Mods::None) if c.is_ascii_graphic() => {
-                self.commit_direct(&chars::to_zenkaku_ascii(c).to_string())
-            }
-            (Key::Space, Mods::None) => self.commit_direct("\u{3000}"),
-            _ => self.pass(ev),
+        match self.action(keymap::Context::Zenkaku, ev) {
+            Some(Action::HiraganaMode) => *self.mode = InputMode::Hiragana,
+            _ => match plain_char(ev) {
+                Some(c) if c.is_ascii_graphic() => {
+                    self.commit_direct(&chars::to_zenkaku_ascii(c).to_string())
+                }
+                _ if ev == KeyEvent::from(Key::Space) => self.commit_direct("\u{3000}"),
+                _ => self.pass(ev),
+            },
         }
         State::default()
     }
 
     fn idle(&mut self, mut romaji: String, ev: KeyEvent) -> State {
-        match split(ev) {
-            (Key::Char(c), Mods::None) if self.romaji_takes(&romaji, c) => {
-                self.feed_idle(&mut romaji, c)
-            }
-            (Key::Char('q'), Mods::None) => {
+        let typed = plain_char(ev);
+        if let Some(c) = typed.filter(|&c| self.romaji_takes(&romaji, c)) {
+            self.feed_idle(&mut romaji, c);
+            return State::Idle { romaji };
+        }
+        match self.action(keymap::Context::Idle, ev) {
+            Some(Action::KatakanaToggle) => {
                 self.flush_romaji(&mut romaji);
                 *self.mode = match *self.mode {
                     InputMode::Hiragana => InputMode::Katakana,
                     _ => InputMode::Hiragana,
                 };
             }
-            (Key::Char('q'), Mods::Ctrl) => {
+            Some(Action::HankakuToggle) => {
                 self.flush_romaji(&mut romaji);
                 *self.mode = match *self.mode {
                     InputMode::HankakuKatakana => InputMode::Hiragana,
                     _ => InputMode::HankakuKatakana,
                 };
             }
-            (Key::Char('l'), Mods::None) => {
+            Some(Action::AsciiMode) => {
                 self.flush_romaji(&mut romaji);
                 *self.mode = InputMode::Ascii;
             }
-            (Key::Char('L'), Mods::None) => {
+            Some(Action::ZenkakuMode) => {
                 self.flush_romaji(&mut romaji);
                 *self.mode = InputMode::ZenkakuAscii;
             }
-            (Key::Char('j'), Mods::Ctrl) => self.flush_romaji(&mut romaji),
-            (Key::Backspace, Mods::None) if !romaji.is_empty() => {
-                romaji.pop();
-            }
-            (Key::Char(c), Mods::None) if !c.is_control() => match self.shifted(c) {
-                Some(base) => {
-                    self.flush_romaji(&mut romaji);
-                    return self.feed_composing(Composing::default(), base);
-                }
-                None => self.feed_idle(&mut romaji, c),
-            },
-            _ => {
+            Some(Action::HiraganaMode) => {
                 self.flush_romaji(&mut romaji);
-                self.pass(ev);
+                *self.mode = InputMode::Hiragana;
             }
+            Some(Action::Commit) => self.flush_romaji(&mut romaji),
+            Some(Action::DeleteBack) => {
+                if romaji.pop().is_none() {
+                    self.pass(ev);
+                }
+            }
+            _ => match typed {
+                Some(c) => match self.shifted(c) {
+                    Some(base) => {
+                        self.flush_romaji(&mut romaji);
+                        return self.feed_composing(Composing::default(), base);
+                    }
+                    None => self.feed_idle(&mut romaji, c),
+                },
+                None => {
+                    self.flush_romaji(&mut romaji);
+                    self.pass(ev);
+                }
+            },
         }
         State::Idle { romaji }
     }
 
     fn composing(&mut self, mut c: Composing, ev: KeyEvent) -> State {
         let form = self.form();
-        match split(ev) {
-            (Key::Char(ch), Mods::None) if self.romaji_takes(&c.romaji, ch) => {
-                return self.feed_composing(c, ch);
-            }
-            (Key::Char('q'), Mods::None) => {
+        let typed = plain_char(ev);
+        if let Some(ch) = typed.filter(|&ch| self.romaji_takes(&c.romaji, ch)) {
+            return self.feed_composing(c, ch);
+        }
+        match self.action(keymap::Context::Composing, ev) {
+            Some(Action::CommitOtherKana) => {
                 let other = match form {
                     Form::Katakana => Form::Hiragana,
                     _ => Form::Katakana,
                 };
                 self.commit_composing(c, other);
             }
-            (Key::Char('q'), Mods::Ctrl) => self.commit_composing(c, Form::Hankaku),
-            (Key::Char('l'), Mods::None) => {
+            Some(Action::CommitHankaku) => self.commit_composing(c, Form::Hankaku),
+            Some(Action::CommitThenAscii) => {
                 self.commit_composing(c, form);
                 *self.mode = InputMode::Ascii;
             }
-            (Key::Char('L'), Mods::None) => {
+            Some(Action::CommitThenZenkaku) => {
                 self.commit_composing(c, form);
                 *self.mode = InputMode::ZenkakuAscii;
             }
-            (Key::Enter, Mods::None) | (Key::Char('j'), Mods::Ctrl) => {
-                self.commit_composing(c, form)
-            }
-            (Key::Escape, Mods::None) | (Key::Char('g'), Mods::Ctrl) => {}
-            (Key::Space, Mods::None | Mods::Shift) => {
+            Some(Action::Commit) => self.commit_composing(c, form),
+            Some(Action::Cancel) => {}
+            Some(Action::Convert) => {
                 self.flush_composing(&mut c);
                 return self.convert(c);
             }
-            (Key::Backspace, Mods::None) => return c.backspace(),
-            (Key::Left | Key::Right | Key::Up | Key::Down, _) => return State::Composing(c),
-            (Key::Char(ch), Mods::None) if !ch.is_control() => {
-                return match self.shifted(ch) {
-                    Some(base) if !c.kana.is_empty() && matches!(c.okuri, Okuri::None) => {
-                        self.start_okuri(c, base)
-                    }
-                    Some(base) => self.feed_composing(c, base),
-                    None => self.feed_composing(c, ch),
-                };
-            }
-            _ => {
-                self.commit_composing(c, form);
-                self.pass(ev);
-            }
+            Some(Action::DeleteBack) => return c.backspace(),
+            _ => match typed {
+                Some(ch) => {
+                    return match self.shifted(ch) {
+                        Some(base) if !c.kana.is_empty() && matches!(c.okuri, Okuri::None) => {
+                            self.start_okuri(c, base)
+                        }
+                        Some(base) => self.feed_composing(c, base),
+                        None => self.feed_composing(c, ch),
+                    };
+                }
+                None if matches!(ev.key, Key::Left | Key::Right | Key::Up | Key::Down) => {
+                    return State::Composing(c);
+                }
+                None => {
+                    self.commit_composing(c, form);
+                    self.pass(ev);
+                }
+            },
         }
         State::default()
     }
 
     fn converting(&mut self, mut v: Converting, ev: KeyEvent) -> State {
         let page_size = self.engine.config.page_size;
-        match split(ev) {
-            (Key::Space, Mods::None) | (Key::Down, Mods::None) => v.step(1),
-            (Key::Space, Mods::Shift) | (Key::Up, Mods::None) | (Key::Char('x'), Mods::None) => {
-                v.step(-1)
-            }
-            (Key::Left, Mods::None) => v.move_focus(-1),
-            (Key::Right, Mods::None) => v.move_focus(1),
-            (Key::Left, Mods::Shift) => self.resize(&mut v, -1),
-            (Key::Right, Mods::Shift) => self.resize(&mut v, 1),
-            (Key::Char(d @ '1'..='9'), Mods::None) if v.window => {
-                v.pick(d as usize - '1' as usize, page_size)
-            }
-            (Key::PageDown, Mods::None) => v.turn_page(1, page_size),
-            (Key::PageUp, Mods::None) => v.turn_page(-1, page_size),
-            (Key::F(6), Mods::None) => v.select_form(Form::Hiragana),
-            (Key::F(7), Mods::None) => v.select_form(Form::Katakana),
-            (Key::F(8), Mods::None) => v.select_form(Form::Hankaku),
-            (Key::Enter, Mods::None) | (Key::Char('j'), Mods::Ctrl) => {
+        if let (true, Some(d @ '1'..='9')) = (v.window, plain_char(ev)) {
+            v.pick(d as usize - '1' as usize, page_size);
+            return State::Converting(v);
+        }
+        match self.action(keymap::Context::Converting, ev) {
+            Some(Action::NextCandidate) => v.step(1),
+            Some(Action::PrevCandidate) => v.step(-1),
+            Some(Action::FocusPrev) => v.move_focus(-1),
+            Some(Action::FocusNext) => v.move_focus(1),
+            Some(Action::ShrinkSegment) => self.resize(&mut v, -1),
+            Some(Action::ExtendSegment) => self.resize(&mut v, 1),
+            Some(Action::NextPage) => v.turn_page(1, page_size),
+            Some(Action::PrevPage) => v.turn_page(-1, page_size),
+            Some(Action::ToHiragana) => v.select_form(Form::Hiragana),
+            Some(Action::ToKatakana) => v.select_form(Form::Katakana),
+            Some(Action::ToHankaku) => v.select_form(Form::Hankaku),
+            Some(Action::Commit) => {
                 self.commit_conversion(&v);
                 return State::Idle {
                     romaji: v.trailing_romaji,
                 };
             }
-            (Key::Escape, Mods::None) | (Key::Char('g'), Mods::Ctrl) if v.window => {
-                v.window = false
-            }
-            (Key::Escape, Mods::None)
-            | (Key::Char('g'), Mods::Ctrl)
-            | (Key::Backspace, Mods::None) => {
+            Some(Action::Cancel) if v.window => v.window = false,
+            Some(Action::Cancel | Action::BackToComposing) => {
                 return State::Composing(v.into_composing());
             }
             _ => {
@@ -456,6 +455,10 @@ impl<'a> Step<'a> {
         } else {
             self.engine.kana.shift_alias(c)
         }
+    }
+
+    fn action(&self, context: keymap::Context, ev: KeyEvent) -> Option<Action> {
+        self.engine.config.keymap.action(context, ev)
     }
 
     fn romaji_takes(&self, romaji: &str, c: char) -> bool {

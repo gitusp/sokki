@@ -3,6 +3,7 @@ pub mod convert;
 pub mod dict;
 pub mod kana;
 pub mod key;
+pub mod keymap;
 pub mod session;
 pub mod view;
 

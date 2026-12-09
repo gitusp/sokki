@@ -80,6 +80,8 @@ pub struct Config {
     /// Candidates shown per page in the candidate window, 1 to 9 so that a digit picks each.
     #[serde(deserialize_with = "page_size")]
     pub page_size: usize,
+    #[serde(skip)]
+    pub keymap: crate::keymap::Keymap,
 }
 
 impl Default for Config {
@@ -87,6 +89,7 @@ impl Default for Config {
         Config {
             kana_rule: "kana-rule.conf".into(),
             page_size: 9,
+            keymap: crate::keymap::Keymap::default(),
         }
     }
 }
