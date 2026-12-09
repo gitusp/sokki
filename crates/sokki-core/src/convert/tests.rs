@@ -8,6 +8,7 @@ fn request<'a>(reading: &'a str, left: Left<'a>) -> Request<'a> {
         first_end: None,
         okuri: None,
         left,
+        right: EOS,
     }
 }
 
@@ -292,4 +293,57 @@ fn the_oldest_learning_goes_first_past_the_cap() {
     assert!(history.unigram_used("よみ0", "x").is_none());
     assert!(history.unigram_used("よみ1", "x").is_none());
     assert!(history.unigram_used("よみ10", "x").is_some());
+}
+
+fn top_in(conv: &Converter, ctx: &Context, reading: &str) -> String {
+    let segments = conv.convert(&Request {
+        right: &ctx.right,
+        ..request(reading, ctx.left())
+    });
+    segments
+        .iter()
+        .map(|s| s.candidates[0].surface.as_str())
+        .collect()
+}
+
+#[test]
+fn the_left_context_is_the_last_bunsetsu_of_the_text_before() {
+    let conv = mini_converter();
+    let ctx = conv.context("私の絵を", "");
+    let picture = conv.convert(&request("えを", START));
+    assert_eq!(ctx.left(), find(&picture[0], "絵を").as_left());
+    assert_eq!(ctx.right, EOS);
+}
+
+#[test]
+fn whitespace_ends_the_context() {
+    let conv = mini_converter();
+    assert_eq!(conv.context("私の絵を\n", " を"), Context::default());
+    assert_eq!(conv.context("", ""), Context::default());
+    assert_eq!(conv.context("私の 絵を", "").left_bunsetsu, "絵を");
+}
+
+#[test]
+fn the_left_word_can_change_the_best_candidate() {
+    let conv = mini_converter();
+    assert_eq!(top_in(&conv, &Context::default(), "ね"), "音");
+    assert_eq!(top_in(&conv, &conv.context("いい天気です", ""), "ね"), "ね");
+}
+
+#[test]
+fn the_right_word_can_change_the_best_candidate() {
+    let conv = mini_converter();
+    assert_eq!(top_in(&conv, &Context::default(), "かき"), "下記");
+    assert_eq!(top_in(&conv, &conv.context("", "ます"), "かき"), "書き");
+}
+
+#[test]
+fn the_reading_picks_how_an_ambiguous_right_word_reads() {
+    let conv = mini_converter();
+    assert_eq!(top_in(&conv, &Context::default(), "せいかく"), "正確");
+    assert_eq!(
+        top_in(&conv, &conv.context("", "が"), "せいかく"),
+        "性格",
+        "が after a noun is a case particle, not the conjunctive particle after 書く"
+    );
 }

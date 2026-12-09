@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 
+use super::Right;
 use super::history::History;
-use crate::dict::{PosId, SystemDict};
+use crate::dict::{Entry, PosId, SystemDict};
 
 const UNKNOWN_COST: i32 = 20_000;
 const UNIGRAM_DISCOUNT: i32 = 3_000;
@@ -40,6 +41,55 @@ pub(crate) fn char_starts(s: &str) -> Vec<usize> {
         .collect()
 }
 
+/// The cost of ending a path on a word with right id `rid`: the cheapest connection to one of
+/// the ways `right` says the following text can start, plus that way's cost. An empty `right`
+/// costs nothing.
+pub(crate) fn connect_right(dict: &SystemDict, rid: PosId, right: &[Right]) -> i32 {
+    right
+        .iter()
+        .map(|next| dict.connection(rid, next.lid) + next.cost)
+        .min()
+        .unwrap_or(0)
+}
+
+/// The char offset of each byte offset in `at`, the output of `char_starts`.
+fn char_of_byte(at: &[usize]) -> Vec<usize> {
+    let mut chars = vec![usize::MAX; at.last().map_or(0, |&len| len + 1)];
+    for (c, &b) in at.iter().enumerate() {
+        chars[b] = c;
+    }
+    chars
+}
+
+impl<'a> Node<'a> {
+    fn word(start: usize, end: usize, e: Entry<'a>) -> Self {
+        let cost = i32::from(e.cost);
+        Node {
+            start,
+            end,
+            lid: e.lid,
+            rid: e.rid,
+            cost,
+            base_cost: cost,
+            surface: Cow::Borrowed(e.surface),
+        }
+    }
+
+    /// A one-char node for a char that starts no dictionary word, so that a path always exists.
+    fn unknown(dict: &SystemDict, start: usize, surface: &'a str) -> Self {
+        let id = dict.unknown_id();
+        Node {
+            start,
+            end: start + 1,
+            lid: id,
+            rid: id,
+            cost: UNKNOWN_COST,
+            base_cost: UNKNOWN_COST,
+            surface: Cow::Borrowed(surface),
+        }
+    }
+}
+
 impl<'a> Lattice<'a> {
     pub fn build(
         dict: &'a SystemDict,
@@ -50,10 +100,7 @@ impl<'a> Lattice<'a> {
         let reading = input.reading;
         let at = char_starts(reading);
         let len = at.len() - 1;
-        let mut char_of_byte = vec![usize::MAX; reading.len() + 1];
-        for (c, &b) in at.iter().enumerate() {
-            char_of_byte[b] = c;
-        }
+        let char_of_byte = char_of_byte(&at);
 
         let mut nodes = Vec::new();
         let push = |node: Node<'a>, nodes: &mut Vec<Node<'a>>| {
@@ -64,17 +111,8 @@ impl<'a> Lattice<'a> {
         for start in input.from..len {
             let first = nodes.len();
             dict.for_each_prefix(&reading[at[start]..], |bytes, e| {
-                let cost = i32::from(e.cost);
-                let node = Node {
-                    start,
-                    end: char_of_byte[at[start] + bytes],
-                    lid: e.lid,
-                    rid: e.rid,
-                    cost,
-                    base_cost: cost,
-                    surface: Cow::Borrowed(e.surface),
-                };
-                push(node, &mut nodes);
+                let end = char_of_byte[at[start] + bytes];
+                push(Node::word(start, end, e), &mut nodes);
             });
             let last = len.min(start + history.max_reading_chars());
             for end in start + 1..=last {
@@ -101,17 +139,8 @@ impl<'a> Lattice<'a> {
                 }
             }
             if nodes.len() == first {
-                let id = dict.unknown_id();
-                let node = Node {
-                    start,
-                    end: start + 1,
-                    lid: id,
-                    rid: id,
-                    cost: UNKNOWN_COST,
-                    base_cost: UNKNOWN_COST,
-                    surface: Cow::Borrowed(&reading[at[start]..at[start + 1]]),
-                };
-                push(node, &mut nodes);
+                let surface = &reading[at[start]..at[start + 1]];
+                push(Node::unknown(dict, start, surface), &mut nodes);
             }
         }
 
@@ -124,6 +153,30 @@ impl<'a> Lattice<'a> {
                 node.cost += dict.suffix_penalty(node.rid);
             }
         }
+        Lattice::index(nodes, input.from, len)
+    }
+
+    /// Words whose surfaces spell `text`, for analyzing the client's text around a conversion.
+    /// A char that starts no word gets an unknown-word node, as in a reading lattice.
+    pub fn of_surfaces(dict: &'a SystemDict, text: &'a str) -> Self {
+        let at = char_starts(text);
+        let len = at.len() - 1;
+        let char_of_byte = char_of_byte(&at);
+        let mut nodes = Vec::new();
+        for start in 0..len {
+            let first = nodes.len();
+            dict.for_each_surface_prefix(&text[at[start]..], |bytes, e| {
+                nodes.push(Node::word(start, char_of_byte[at[start] + bytes], e));
+            });
+            if nodes.len() == first {
+                let surface = &text[at[start]..at[start + 1]];
+                nodes.push(Node::unknown(dict, start, surface));
+            }
+        }
+        Lattice::index(nodes, 0, len)
+    }
+
+    fn index(nodes: Vec<Node<'a>>, from: usize, len: usize) -> Self {
         debug_assert!(
             nodes.is_sorted_by_key(|node| node.start),
             "best_path and nbest's forward pass visit nodes in start order"
@@ -135,18 +188,47 @@ impl<'a> Lattice<'a> {
         Lattice {
             nodes,
             ending_at,
-            from: input.from,
+            from,
             len,
         }
     }
 
-    pub fn best_path(&self, dict: &SystemDict, left_rid: PosId) -> Option<Vec<usize>> {
+    /// For each node, the cost of the cheapest path from it to the end, its own cost included.
+    /// Nothing is charged past the end.
+    pub fn costs_to_end(&self, dict: &SystemDict) -> Vec<i32> {
+        let nodes = &self.nodes;
+        let mut rest = vec![INFINITE; nodes.len()];
+        for k in (0..nodes.len()).rev() {
+            let node = &nodes[k];
+            let first = nodes.partition_point(|n| n.start < node.end);
+            let next = (first..nodes.len())
+                .take_while(|&n| nodes[n].start == node.end)
+                .map(|n| dict.connection(node.rid, nodes[n].lid) + rest[n])
+                .min();
+            rest[k] = match next {
+                Some(cost) => node.cost + cost,
+                None if node.end == self.len => node.cost,
+                None => INFINITE,
+            };
+        }
+        rest
+    }
+
+    /// The cheapest path from `from` to the end. `left` is the right id of what comes before,
+    /// 0 for BOS. `right` is what comes after, as `connect_right` takes it. `None` and an empty
+    /// `right` add no cost on their side, for text cut out of a longer text.
+    pub fn best_path(
+        &self,
+        dict: &SystemDict,
+        left: Option<PosId>,
+        right: &[Right],
+    ) -> Option<Vec<usize>> {
         let nodes = &self.nodes;
         let mut best = vec![INFINITE; nodes.len()];
         let mut back = vec![usize::MAX; nodes.len()];
         for (k, node) in nodes.iter().enumerate() {
             if node.start == self.from {
-                best[k] = dict.connection(left_rid, node.lid) + node.cost;
+                best[k] = left.map_or(0, |rid| dict.connection(rid, node.lid)) + node.cost;
                 continue;
             }
             for &p in &self.ending_at[node.start] {
@@ -163,7 +245,7 @@ impl<'a> Lattice<'a> {
         let mut k = *self.ending_at[self.len]
             .iter()
             .filter(|&&k| best[k] != INFINITE)
-            .min_by_key(|&&k| best[k] + dict.connection(nodes[k].rid, 0))?;
+            .min_by_key(|&&k| best[k] + connect_right(dict, nodes[k].rid, right))?;
         let mut path = vec![k];
         while back[k] != usize::MAX {
             k = back[k];

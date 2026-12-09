@@ -1,3 +1,4 @@
+mod context;
 mod history;
 mod lattice;
 mod nbest;
@@ -6,6 +7,7 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
+pub use context::Context;
 pub use history::History;
 
 use std::cmp::Reverse;
@@ -43,6 +45,17 @@ pub struct Left<'a> {
     pub rid: PosId,
 }
 
+/// One way the text after the reading can start: the left id of its first word, and the cost
+/// of the rest of that text when it starts with that word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Right {
+    pub lid: PosId,
+    pub cost: i32,
+}
+
+/// Nothing follows the reading.
+pub const EOS: &[Right] = &[Right { lid: 0, cost: 0 }];
+
 impl Candidate {
     pub fn as_left(&self) -> Left<'_> {
         Left {
@@ -62,6 +75,9 @@ pub struct Request<'a> {
     /// Char offset where SKK okurigana starts. The word covering it must keep the okurigana as kana.
     pub okuri: Option<usize>,
     pub left: Left<'a>,
+    /// The ways the text after the reading can start. The reading's last word connects to the
+    /// cheapest of them.
+    pub right: &'a [Right],
 }
 
 pub struct Converter {
@@ -87,8 +103,8 @@ impl Converter {
         self.history.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Segments `reading[from..]` into bunsetsu and ranks candidates for each one, using the left
-    /// context, the neighbouring bunsetsu, and the learning history.
+    /// Segments `reading[from..]` into bunsetsu and ranks candidates for each one, using the
+    /// context on both sides, the neighbouring bunsetsu, and the learning history.
     pub fn convert(&self, req: &Request) -> Vec<Segment> {
         let history = self.history();
         let at = char_starts(req.reading);
@@ -108,7 +124,7 @@ impl Converter {
                 first_end.is_none_or(|e| !crosses(e))
                     && okuri.is_none_or(|o| keeps_okuri(node, o, len, &req.reading[at[o]..]))
             });
-            let path = lat.best_path(&self.dict, req.left.rid)?;
+            let path = lat.best_path(&self.dict, Some(req.left.rid), req.right)?;
             Some((lat, path))
         };
         let okuri = req.okuri.filter(|&o| o > req.from && o < len);
@@ -137,11 +153,20 @@ impl Converter {
                 Some(prev) => prev.candidates[0].as_left(),
                 None => req.left,
             };
+            let next = bunsetsu.get(i + 1).map(|next| {
+                [Right {
+                    lid: lat.nodes[next[0]].lid,
+                    cost: 0,
+                }]
+            });
             let span = nbest::Span {
                 start,
                 end,
                 left_rid: left.rid,
-                right_lid: bunsetsu.get(i + 1).map_or(0, |next| lat.nodes[next[0]].lid),
+                right: match &next {
+                    Some(next) => next,
+                    None => req.right,
+                },
                 reject_inner_boundaries: !(i == 0 && first_end.is_some()),
             };
             let mut candidates = nbest::candidates(&lat, &self.dict, &span);

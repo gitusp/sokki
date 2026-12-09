@@ -1,8 +1,8 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use super::Candidate;
-use super::lattice::{INFINITE, Lattice, Node};
+use super::lattice::{INFINITE, Lattice, Node, connect_right};
+use super::{Candidate, Right};
 use crate::dict::{PosId, SystemDict};
 
 const MAX_CANDIDATES: usize = 50;
@@ -13,15 +13,15 @@ const COST_OFFSET: i32 = 6907;
 const STRUCTURE_OFFSET: i32 = 3453;
 const MIN_STRUCTURE_OFFSET: i32 = 1151;
 
-pub(crate) struct Span {
+pub(crate) struct Span<'a> {
     pub start: usize,
     pub end: usize,
     pub left_rid: PosId,
-    pub right_lid: PosId,
+    pub right: &'a [Right],
     pub reject_inner_boundaries: bool,
 }
 
-impl Span {
+impl Span<'_> {
     fn contains(&self, node: &Node) -> bool {
         node.start >= self.start && node.end <= self.end
     }
@@ -90,7 +90,7 @@ fn backward_search(lat: &Lattice, dict: &SystemDict, span: &Span, forward: &[i32
     let mut queue = BinaryHeap::new();
     for &k in &lat.ending_at[span.end] {
         if span.contains(&nodes[k]) && forward[k] != INFINITE {
-            let cost = dict.connection(nodes[k].rid, span.right_lid);
+            let cost = connect_right(dict, nodes[k].rid, span.right);
             queue.push(Reverse((forward[k] + cost, partials.len())));
             partials.push(Partial {
                 node: k,
