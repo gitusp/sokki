@@ -29,7 +29,7 @@ scripts/install-macos.sh
 
 このスクリプトは次のことをします。何度実行しても同じ結果になります。
 
-- `~/.local/share/sokki/system.dict` がなければ `sokki dict build` で作る。Mozc の辞書データをダウンロードする
+- `~/.local/share/sokki/system.dict` がないか、形式が古ければ、`sokki dict build` で作る。Mozc の辞書データをダウンロードする
 - `~/Library/Input Methods/Sokki.app` を新しいものに置き換える
 - 動いている Sokki を止める。次に使うときに新しい Sokki が起動する
 - 入力ソースとして登録し、5 つの入力モードが登録されたことを確かめる
@@ -58,6 +58,24 @@ scripts/install-macos.sh
 
 かなキーと英数キー、入力メニューでのモードの切り替えは、入力中の文字を確定してから切り替えます。学習履歴は、アプリや入力ソースを切り替えて Sokki が非アクティブになったときと、Sokki が終了するときに保存します。
 
+## 前後の文脈
+
+Sokki は変換を始めるときに、アプリのテキストフィールドから前後の文字列を読みます。読んだ文字列で候補を選び、学習します。
+
+- 入力中の文字 (マークされた範囲) の前と後ろを、それぞれ UTF-16 で 30 単位まで読みます。
+- マークされた範囲がなければ、選択範囲の前後を読みます。
+- アプリがテキストの長さを返せば、その先は読みません。
+- 読む範囲の端でサロゲートペアが半分に切れたら、その半分は捨てます。
+- 範囲を返さないアプリと、文字列を返さないアプリでは、文脈なしで変換します。
+
+返す範囲と文字列はアプリによって違います。読めたかどうかは、ログで確かめます。
+
+```sh
+log stream --info --predicate 'subsystem == "io.github.gitusp.inputmethod.sokki" AND category == "context"'
+```
+
+変換を始めるたびに 1 行出ます。中身は、アプリのバンドル ID、マークされた範囲、選択範囲、テキストの長さ、前後それぞれ何単位読めたかです。文字列そのものはログに出しません。
+
 ## 更新する
 
 ビルドとインストールをもう一度実行します。
@@ -75,7 +93,7 @@ Sokki が辞書や設定を読めないと、すべてのキーをそのまま�
 log show --last 1h --predicate 'subsystem == "io.github.gitusp.inputmethod.sokki"'
 ```
 
-辞書がないときは `sokki dict build` を実行し、`scripts/install-macos.sh` で Sokki を再起動します。
+辞書がないときと、辞書の形式が古いときは、`sokki dict build` を実行します。そのあと `scripts/install-macos.sh` で Sokki を再起動します。
 
 ## アンインストールする
 

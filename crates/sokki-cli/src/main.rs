@@ -12,6 +12,8 @@ const USAGE: &str = "usage:
   sokki keys <notation>             feed keys to a session and print commits and the view
   sokki repl                        type into a session in the terminal
 
+convert and keys take --before <text> and --after <text>: the text on either side of the
+caret, as a text field would give it.
 Every command takes --data-dir <dir> to read system.dict and history.tsv from <dir>
 instead of $XDG_DATA_HOME/sokki.";
 

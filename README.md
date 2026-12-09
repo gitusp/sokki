@@ -8,7 +8,8 @@ SKK の操作感で入力し、文脈を見た連文節変換で漢字にする�
 
 - キー操作は SKK です。大文字で変換の開始と送り仮名の位置を指定します。
 - 辞書は SKK 辞書ではなく、Mozc の OSS 辞書を使います。
-- 変換は文節に区切った連文節変換です。前後の文節と、直前に確定した文脈を見て候補を選びます。
+- 変換は文節に区切った連文節変換です。前後の文節を見て候補を選びます。
+- カーソルの前後にある文字列も見ます。変換を始めるときに、テキストフィールドから読みます。
 - 学習は文脈つきです。同じ読みでも、直前の文節によって別の候補を覚えます。「絵を」のあとの「かく」は「描く」、「手紙を」のあとは「書く」と別々に覚えます。
 - sticky shift はありません。
 
@@ -20,7 +21,7 @@ SKK の操作感で入力し、文脈を見た連文節変換で漢字にする�
 	cargo install --path crates/sokki-cli
 	```
 
-2. システム辞書を作ります。Mozc の辞書データを固定したコミットからダウンロードし、`~/.local/share/sokki/system.dict` (約 54 MB) に書き出します。
+2. システム辞書を作ります。Mozc の辞書データを固定したコミットからダウンロードし、`~/.local/share/sokki/system.dict` (約 70 MB) に書き出します。辞書の形式が変わったときも、このコマンドで作り直します。
 
 	```sh
 	sokki dict build
@@ -38,6 +39,15 @@ SKK の操作感で入力し、文脈を見た連文節変換で漢字にする�
 sokki keys 'Kyouhaiitenkidesune<space><enter>'
 # commit: 今日はいい天気ですね
 sokki keys --trace 'Watashinonamae<space><S-left><enter>'
+```
+
+`--before` と `--after` は、カーソルの前後にある文字列です。テキストフィールドの代わりに渡します。
+
+```sh
+sokki keys --before 'いい天気です' 'Ne<space>'
+# view:   [あ] ▼[ね]
+sokki convert --after が せいかく
+# 性格
 ```
 
 ## 主なキー
@@ -96,6 +106,13 @@ prev_candidate = ["S-space", "up", "x", "C-p"]
 ```sh
 cargo test --workspace
 sokki eval evaluation.tsv   # Mozc の src/data/dictionary_oss/evaluation.tsv で変換精度を測る
+```
+
+どのコマンドも `--data-dir <dir>` を付けると、`system.dict` と `history.tsv` を `<dir>` で読み書きします。使っている辞書を残したまま、別の辞書を作って試せます。
+
+```sh
+sokki dict build --data-dir /tmp/sokki-data
+sokki convert --data-dir /tmp/sokki-data --before 絵を かく
 ```
 
 テストは `crates/sokki-core/testdata/mini/` の小さな辞書を使います。この辞書は `scripts/extract_mini.py` が Mozc のデータから作ります。
