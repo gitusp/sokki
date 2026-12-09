@@ -7,6 +7,7 @@ use super::Candidate;
 use crate::dict::PosId;
 
 const CAP: usize = 20_000;
+const EVICT_DOWN_TO_PERCENT: usize = 90;
 const HEADER: &str = "# sokki history 1";
 
 /// The learning history: which surface the user chose for a reading, and after which bunsetsu.
@@ -17,7 +18,7 @@ pub struct History {
     unigram_count: usize,
     bigram_count: usize,
     max_reading_chars: usize,
-    clock: u64,
+    last_stamp: u64,
     cap: usize,
 }
 
@@ -53,7 +54,7 @@ impl History {
             unigram_count: 0,
             bigram_count: 0,
             max_reading_chars: 0,
-            clock: 0,
+            last_stamp: 0,
             cap,
         }
     }
@@ -162,7 +163,7 @@ impl History {
     }
 
     pub(crate) fn record(&mut self, prev: &str, reading: &str, chosen: &Candidate) {
-        let now = self.tick();
+        let stamp = self.strictly_increasing_stamp();
         let found = self
             .unigrams
             .get_mut(reading)
@@ -170,7 +171,7 @@ impl History {
         match found {
             Some(u) => {
                 u.count += 1;
-                u.last_used = now;
+                u.last_used = stamp;
             }
             None => self.insert_unigram(
                 reading,
@@ -180,7 +181,7 @@ impl History {
                     rid: chosen.rid,
                     cost: chosen.cost,
                     count: 1,
-                    last_used: now,
+                    last_used: stamp,
                 },
             ),
         }
@@ -192,7 +193,7 @@ impl History {
             match found {
                 Some(b) => {
                     b.count += 1;
-                    b.last_used = now;
+                    b.last_used = stamp;
                 }
                 None => self.insert_bigram(
                     reading,
@@ -200,7 +201,7 @@ impl History {
                         prev: prev.to_string(),
                         surface: chosen.surface.clone(),
                         count: 1,
-                        last_used: now,
+                        last_used: stamp,
                     },
                 ),
             }
@@ -231,16 +232,16 @@ impl History {
         self.max_reading_chars
     }
 
-    fn tick(&mut self) -> u64 {
+    fn strictly_increasing_stamp(&mut self) -> u64 {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        self.clock = now.max(self.clock + 1);
-        self.clock
+        self.last_stamp = now.max(self.last_stamp + 1);
+        self.last_stamp
     }
 
     fn insert_unigram(&mut self, reading: &str, u: Unigram) {
-        self.clock = self.clock.max(u.last_used);
+        self.last_stamp = self.last_stamp.max(u.last_used);
         self.max_reading_chars = self.max_reading_chars.max(reading.chars().count());
         self.unigrams
             .entry(reading.to_string())
@@ -250,7 +251,7 @@ impl History {
     }
 
     fn insert_bigram(&mut self, reading: &str, b: Bigram) {
-        self.clock = self.clock.max(b.last_used);
+        self.last_stamp = self.last_stamp.max(b.last_used);
         self.bigrams.entry(reading.to_string()).or_default().push(b);
         self.bigram_count += 1;
     }
@@ -275,7 +276,7 @@ fn evict_oldest<T>(
         return count;
     }
     let mut times: Vec<u64> = map.values().flatten().map(&last_used).collect();
-    let drop = count - cap * 9 / 10;
+    let drop = count - cap * EVICT_DOWN_TO_PERCENT / 100;
     let newest_dropped = *times.select_nth_unstable(drop - 1).1;
     map.retain(|_, items| {
         items.retain(|t| last_used(t) > newest_dropped);

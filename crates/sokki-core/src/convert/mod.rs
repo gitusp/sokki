@@ -164,7 +164,7 @@ impl Converter {
                 end,
                 left_rid: left.rid,
                 right_lid: bunsetsu.get(i + 1).map_or(0, |next| lat.nodes[next[0]].lid),
-                strict: !(i == 0 && first_end.is_some()),
+                reject_inner_boundaries: !(i == 0 && first_end.is_some()),
             };
             let mut candidates = nbest::candidates(&lat, &self.dict, &span);
             let reading = &req.reading[at[start]..at[end]];

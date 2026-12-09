@@ -135,6 +135,12 @@ fn convert_from_start(converter: &Converter, reading: &str) -> Vec<Segment> {
     })
 }
 
+fn fault_in_dictionary(converter: &Converter, rows: &[(&str, &str)]) {
+    for (input, _) in rows {
+        convert_from_start(converter, input);
+    }
+}
+
 fn top_surface(segments: &[Segment]) -> String {
     segments
         .iter()
@@ -188,9 +194,7 @@ pub fn eval(args: &[String]) -> Result<(), String> {
     let dict = open_dict(&paths)?;
     let load = started.elapsed();
     let converter = Converter::new(dict, History::default(), None);
-    for (input, _) in &rows {
-        convert_from_start(&converter, input);
-    }
+    fault_in_dictionary(&converter, &rows);
     let mut times = Vec::with_capacity(rows.len());
     let mut failures = Vec::new();
     for (input, expected) in &rows {
