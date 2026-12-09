@@ -50,6 +50,8 @@ pub enum KeyParseError {
     Unterminated(usize),
     #[error("unknown key name `{0}`")]
     UnknownKey(String),
+    #[error("`{0}`: a character carries Shift in its case, so write the shifted character")]
+    ShiftedChar(String),
 }
 
 const NAMES: &[(&str, Key)] = &[
@@ -96,6 +98,17 @@ pub fn parse_keys(notation: &str) -> Result<Vec<KeyEvent>, KeyParseError> {
         }
     }
     Ok(keys)
+}
+
+/// Parses one key as config files write it: the inside of a [`parse_keys`] `<name>`, as in
+/// `space`, `C-g`, `S-left`, `f7`, `q`, `lt`. `S-` on a character is an error, because
+/// Shift+q arrives as `Q`.
+pub fn parse_key(name: &str) -> Result<KeyEvent, KeyParseError> {
+    let ev = parse_named(name)?;
+    match ev.key {
+        Key::Char(_) if ev.mods.shift => Err(KeyParseError::ShiftedChar(name.to_string())),
+        _ => Ok(ev),
+    }
 }
 
 fn parse_named(name: &str) -> Result<KeyEvent, KeyParseError> {
@@ -227,6 +240,34 @@ mod tests {
         assert_eq!(
             parse_keys("<f99>"),
             Err(KeyParseError::UnknownKey("f99".into()))
+        );
+    }
+
+    #[test]
+    fn parse_key_reads_one_name_without_brackets() {
+        assert_eq!(parse_key("space"), Ok(Key::Space.into()));
+        assert_eq!(parse_key("q"), Ok(Key::Char('q').into()));
+        assert_eq!(parse_key("L"), Ok(Key::Char('L').into()));
+        assert_eq!(parse_key("lt"), Ok(Key::Char('<').into()));
+        assert_eq!(parse_key("f7"), Ok(Key::F(7).into()));
+        assert_eq!(parse_key("C-g"), Ok(ev(Key::Char('g'), |m| m.ctrl = true)));
+        assert_eq!(parse_key("S-left"), Ok(ev(Key::Left, |m| m.shift = true)));
+    }
+
+    #[test]
+    fn parse_key_rejects_what_never_arrives() {
+        assert_eq!(parse_key(""), Err(KeyParseError::UnknownKey("".into())));
+        assert_eq!(
+            parse_key("<C-g>"),
+            Err(KeyParseError::UnknownKey("<C-g>".into()))
+        );
+        assert_eq!(
+            parse_key("S-q"),
+            Err(KeyParseError::ShiftedChar("S-q".into()))
+        );
+        assert_eq!(
+            parse_key("C-S-q"),
+            Err(KeyParseError::ShiftedChar("C-S-q".into()))
         );
     }
 
