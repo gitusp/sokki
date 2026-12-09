@@ -1,0 +1,5 @@
+[bindings.swift]
+module_name = "SokkiKit"
+ffi_module_name = "SokkiFFI"
+ffi_module_filename = "SokkiFFI"
+generate_module_map = false
