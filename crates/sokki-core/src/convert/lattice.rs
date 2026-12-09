@@ -127,6 +127,10 @@ impl<'a> Lattice<'a> {
                 node.cost += dict.suffix_penalty(node.rid);
             }
         }
+        debug_assert!(
+            nodes.is_sorted_by_key(|node| node.start),
+            "best_path and nbest's forward pass visit nodes in start order"
+        );
         let mut ending_at = vec![Vec::new(); len + 1];
         for (k, node) in nodes.iter().enumerate() {
             ending_at[node.end].push(k);
