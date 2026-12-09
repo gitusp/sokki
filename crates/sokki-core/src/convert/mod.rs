@@ -1,4 +1,6 @@
 mod history;
+#[cfg(test)]
+pub(crate) mod testing;
 
 pub use history::History;
 
