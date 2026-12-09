@@ -68,6 +68,12 @@ fn top(conv: &Converter, ctx: &Context, reading: &str, okuri: Option<usize>) -> 
 }
 
 #[test]
+fn one_converter_serves_sessions_on_any_thread() {
+    fn shareable<T: Send + Sync>() {}
+    shareable::<Converter>();
+}
+
+#[test]
 fn a_sentence_splits_into_bunsetsu_with_the_best_surface_first() {
     let conv = mini_converter();
     type Bunsetsu = (usize, usize, &'static str);
