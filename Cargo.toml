@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/sokki-core", "crates/sokki-cli"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/gitusp/sokki"
+rust-version = "1.85"
+
+[workspace.dependencies]
+sokki-core = { path = "crates/sokki-core" }
