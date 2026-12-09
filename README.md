@@ -59,13 +59,13 @@ sokki keys --trace 'Watashinonamae<space><S-left><enter>'
 | ↑、`x` | 前の候補 |
 | ←、→ | 前後の文節に移る |
 | Shift+←、Shift+→ | 文節を縮める、伸ばす |
-| `1`〜`9` | 候補窓の候補を選ぶ |
+| `1`〜`9` (候補ラベル) | 候補窓の候補を選ぶ |
 | F6、F7、F8 | ひらがな、カタカナ、半角カナにする |
 | Enter | 確定する |
 | Esc、BS | ▽ に戻る |
 | その他のキー | 確定してから、そのキーを入力する |
 
-すべてのキーは [docs/design.md](docs/design.md) にあります。
+すべてのキーは [docs/design.md](docs/design.md) にあります。コマンドのキーは設定ファイルで変えられます。
 
 ## 設定
 
@@ -73,9 +73,23 @@ XDG Base Directory に置きます。macOS でも同じ場所です。
 
 | パス | 中身 |
 | --- | --- |
-| `~/.config/sokki/config.toml` | `kana_rule` (かなテーブルのファイル名) と `page_size` (候補窓の 1 ページの候補数、1〜9) |
+| `~/.config/sokki/config.toml` | `kana_rule` (かなテーブルのファイル名)、`candidate_labels` (候補窓で候補を選ぶキー)、`[keymap.<文脈>]` (キーバインド) |
 | `~/.config/sokki/kana-rule.conf` | かなテーブル。macSKK の `kana-rule.conf` と同じ形式で、`<okuri>` と `<shift>` も使える |
 | `~/.local/share/sokki/history.tsv` | 学習履歴 |
+
+`config.toml` の例です。
+
+```toml
+candidate_labels = "asdfjkl"
+
+[keymap.converting]
+next_candidate = ["space", "down", "C-n"]
+prev_candidate = ["S-space", "up", "x", "C-p"]
+```
+
+- `candidate_labels` は、重複しない印字可能な文字を 1〜9 個並べます。既定は `"123456789"` です。文字の数が候補窓の 1 ページの候補数になります。
+- `[keymap.<文脈>]` に書いたアクションは、既定のキーを置き換えます。`[]` と書くとキーがなくなります。
+- 既定のキーバインドと、文脈ごとに使えるアクションは [crates/sokki-core/src/keymap.toml](crates/sokki-core/src/keymap.toml) にあります。書き方の詳細は [docs/design.md](docs/design.md) の「キーバインド」にあります。
 
 ## 開発
 
