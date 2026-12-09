@@ -1,0 +1,14 @@
+# Readings the mini fixture covers. scripts/extract_mini.py keeps every Mozc
+# entry whose reading is a substring of one of these lines.
+きょうはいいてんきですね
+かんじへんかん
+にほんごにゅうりょく
+かく
+かきます
+えをかく
+てがみをかく
+つかった
+わたしのなまえ
+ねがい
+おおきい
+がっこうにいく
