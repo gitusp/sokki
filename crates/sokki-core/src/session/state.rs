@@ -47,7 +47,7 @@ pub(super) struct Converting {
     segments: Vec<SegmentState>,
     focus: usize,
     window: bool,
-    /// Romaji left by the okurigana, as the second `t` of `TuKaTta`. The next key continues it.
+    /// Romaji left by the okurigana, as the second `t` of `TukaTta`. The next key continues it.
     trailing_romaji: String,
 }
 
