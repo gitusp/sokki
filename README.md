@@ -9,10 +9,82 @@ SKK の操作感で入力し、文脈を見た連文節変換で漢字にする�
 - キー操作は SKK です。大文字で変換の開始と送り仮名の位置を指定します。
 - 辞書は SKK 辞書ではなく、Mozc の OSS 辞書を使います。
 - 変換は文節に区切った連文節変換です。前後の文節と、直前に確定した文脈を見て候補を選びます。
-- 学習は文脈つきです。同じ読みでも、直前の文節によって別の候補を覚えます。
+- 学習は文脈つきです。同じ読みでも、直前の文節によって別の候補を覚えます。「絵を」のあとの「かく」は「描く」、「手紙を」のあとは「書く」と別々に覚えます。
 - sticky shift はありません。
 
-設計は [docs/design.md](docs/design.md) にあります。
+## 試す
+
+1. `sokki` コマンドをインストールします。
+
+	```sh
+	cargo install --path crates/sokki-cli
+	```
+
+2. システム辞書を作ります。Mozc の辞書データを固定したコミットからダウンロードし、`~/.local/share/sokki/system.dict` (約 54 MB) に書き出します。
+
+	```sh
+	sokki dict build
+	```
+
+3. 端末で入力します。Ctrl+D で終了すると、学習履歴を保存します。
+
+	```sh
+	sokki repl
+	```
+
+キー列を渡して結果だけを見ることもできます。`sokki keys` は学習履歴を書き換えません。
+
+```sh
+sokki keys 'Kyouhaiitenkidesune<space><enter>'
+# commit: 今日はいい天気ですね
+sokki keys --trace 'Watashinonamae<space><S-left><enter>'
+```
+
+## 主なキー
+
+入力中 (▽) と、変換を始める前のキー操作は SKK と同じです。
+
+| キー | 動作 |
+| --- | --- |
+| 大文字 | ▽ を始める。▽ の中では送り仮名の開始 (`KaKu` で「書く」) |
+| `q`、`C-q` | カタカナ、半角カナに切り替える。▽ ではその文字種で確定する |
+| `l`、`L`、`C-j` | ASCII モード、全角英数モード、ひらがなモードに切り替える |
+| Space | ▽ の読みを変換する |
+
+変換中 (▼) は、一般的な IME と同じキー操作です。
+
+| キー | 動作 |
+| --- | --- |
+| Space、↓ | 次の候補 (候補窓を開く) |
+| ↑、`x` | 前の候補 |
+| ←、→ | 前後の文節に移る |
+| Shift+←、Shift+→ | 文節を縮める、伸ばす |
+| `1`〜`9` | 候補窓の候補を選ぶ |
+| F6、F7、F8 | ひらがな、カタカナ、半角カナにする |
+| Enter | 確定する |
+| Esc、BS | ▽ に戻る |
+| その他のキー | 確定してから、そのキーを入力する |
+
+すべてのキーは [docs/design.md](docs/design.md) にあります。
+
+## 設定
+
+XDG Base Directory に置きます。macOS でも同じ場所です。
+
+| パス | 中身 |
+| --- | --- |
+| `~/.config/sokki/config.toml` | `kana_rule` (かなテーブルのファイル名) と `page_size` (候補窓の 1 ページの候補数、1〜9) |
+| `~/.config/sokki/kana-rule.conf` | かなテーブル。macSKK の `kana-rule.conf` と同じ形式で、`<okuri>` と `<shift>` も使える |
+| `~/.local/share/sokki/history.tsv` | 学習履歴 |
+
+## 開発
+
+```sh
+cargo test --workspace
+sokki eval evaluation.tsv   # Mozc の src/data/dictionary_oss/evaluation.tsv で変換精度を測る
+```
+
+テストは `crates/sokki-core/testdata/mini/` の小さな辞書を使います。この辞書は `scripts/extract_mini.py` が Mozc のデータから作ります。
 
 ## ライセンス
 
