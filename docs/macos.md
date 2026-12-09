@@ -29,7 +29,7 @@ scripts/install-macos.sh
 
 このスクリプトは次のことをします。何度実行しても同じ結果になります。
 
-- `~/.local/share/sokki/system.dict` がないか、形式が古ければ、`sokki dict build` で作る。Mozc の辞書データをダウンロードする
+- `sokki dict check` で辞書を確かめる。`~/.local/share/sokki/system.dict` がないか、形式が古ければ、`sokki dict build` で作る。Mozc の辞書データをダウンロードする
 - `~/Library/Input Methods/Sokki.app` を新しいものに置き換える
 - 動いている Sokki を止める。次に使うときに新しい Sokki が起動する
 - 入力ソースとして登録し、5 つの入力モードが登録されたことを確かめる

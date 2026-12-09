@@ -34,8 +34,18 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 pub fn dict(mut args: Vec<String>) -> Result<(), String> {
     let paths = paths(&mut args)?;
     let mozc = take_option(&mut args, "--mozc")?;
-    if args != ["build"] {
-        return Err("usage: sokki dict build [--mozc <dir>] [--data-dir <dir>]".into());
+    match args.as_slice() {
+        [cmd] if cmd == "build" => {}
+        [cmd] if cmd == "check" && mozc.is_none() => {
+            open_dict(&paths)?;
+            println!("{}: ok", paths.system_dict().display());
+            return Ok(());
+        }
+        _ => {
+            return Err("usage: sokki dict build [--mozc <dir>] [--data-dir <dir>]
+       sokki dict check [--data-dir <dir>]"
+                .into());
+        }
     }
     let dir = match mozc {
         Some(dir) => PathBuf::from(dir),

@@ -7,6 +7,7 @@ use sokki_core::Paths;
 
 const USAGE: &str = "usage:
   sokki dict build [--mozc <dir>]   download Mozc data and write system.dict
+  sokki dict check                  check that this sokki can read system.dict
   sokki eval <evaluation.tsv>       score conversions against Mozc's evaluation set
   sokki convert <reading>           print the segments and candidates for a reading
   sokki keys <notation>             feed keys to a session and print commits and the view

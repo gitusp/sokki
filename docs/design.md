@@ -207,7 +207,7 @@ prev_candidate = ["S-space", "up", "x", "C-p"]
 - `boundary.def` の PREFIX、SUFFIX ペナルティ (Mozc の `gen_boundary_data.py` と同じ照合)
 - 表記から項目への `fst::Map`。前後の文脈の解析に使う。表記、左 ID、右 ID が同じ項目は、いちばん安いものだけを残す
 
-ヘッダーには形式の版があります。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。
+ヘッダーには形式の版があります。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。`sokki dict check` は、今の sokki が辞書を読めるかを確かめます。
 
 ### ラティスとビタビ
 
