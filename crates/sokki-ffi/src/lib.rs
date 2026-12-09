@@ -92,6 +92,8 @@ pub enum SpanStyle {
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct CandidateList {
     pub items: Vec<String>,
+    /// The key that picks each of `items`, from `candidate_labels` in the config.
+    pub labels: Vec<String>,
     /// Index into `items` of the selected candidate.
     pub selected: u32,
     pub page: u32,
@@ -330,6 +332,7 @@ impl From<sokki_core::CandidateList> for CandidateList {
     fn from(list: sokki_core::CandidateList) -> Self {
         CandidateList {
             items: list.items,
+            labels: list.labels,
             selected: list.selected as u32,
             page: list.page as u32,
             pages: list.pages as u32,

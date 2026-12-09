@@ -3,7 +3,7 @@ import SokkiKit
 
 /// The text of the label in front of candidate `row` of `list`.
 func label(for row: Int, of list: CandidateList) -> String {
-    String(row + 1)
+    list.labels[row]
 }
 
 /// The candidate window: one page of candidates with labels, the selected one highlighted, and
