@@ -16,3 +16,16 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - run: scripts/build-macos.sh
+      - run: plutil -lint build/Sokki.app/Contents/Info.plist
+      - run: codesign --verify --strict --verbose build/Sokki.app
+      # The round trip through the real dictionary skips: CI has no system.dict.
+      - run: swift test --package-path macos
