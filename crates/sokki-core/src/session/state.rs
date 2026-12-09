@@ -24,7 +24,15 @@ impl Default for State {
 pub(super) struct Composing {
     kana: String,
     romaji: String,
-    okuri: Option<String>,
+    okuri: Okuri,
+}
+
+#[derive(Debug, Default)]
+enum Okuri {
+    #[default]
+    None,
+    Pending,
+    Kana(String),
 }
 
 #[derive(Debug)]
@@ -228,7 +236,7 @@ impl<'a> Step<'a> {
             (Key::Left | Key::Right | Key::Up | Key::Down, _) => return State::Composing(c),
             (Key::Char(ch), Mods::None) if !ch.is_control() => {
                 return match self.shifted(ch) {
-                    Some(base) if !c.kana.is_empty() && c.okuri.is_none() => {
+                    Some(base) if !c.kana.is_empty() && matches!(c.okuri, Okuri::None) => {
                         self.start_okuri(c, base)
                     }
                     Some(base) => self.feed_composing(c, base),
@@ -289,27 +297,28 @@ impl<'a> Step<'a> {
         let typed = format!("{}{base}", c.romaji);
         if let Some((rule, at)) = kana.get(&typed).and_then(|r| Some((r, r.okuri?))) {
             c.kana.push_str(&rule.hira[..at]);
-            c.okuri = Some(rule.hira[at..].to_string());
+            c.okuri = Okuri::Pending;
+            c.push(&rule.hira[at..]);
             c.romaji.clone_from(&rule.remain);
             return self.convert(c);
         }
         if !kana.continues(&c.romaji, base) {
             self.flush_composing(&mut c);
         }
-        c.okuri = Some(String::new());
+        c.okuri = Okuri::Pending;
         self.feed_composing(c, base)
     }
 
     fn feed_composing(&mut self, mut c: Composing, ch: char) -> State {
         for fed in self.engine.kana.feed(&mut c.romaji, ch) {
             match fed {
-                Fed::Kana(rule) => c.target().push_str(&rule.hira),
-                Fed::Raw(raw) => c.target().push(raw),
+                Fed::Kana(rule) => c.push(&rule.hira),
+                Fed::Raw(raw) => c.push(raw.encode_utf8(&mut [0; 4])),
             }
         }
-        match &c.okuri {
-            Some(okuri) if !okuri.is_empty() => self.convert(c),
-            _ => State::Composing(c),
+        match c.okuri {
+            Okuri::Kana(_) => self.convert(c),
+            Okuri::None | Okuri::Pending => State::Composing(c),
         }
     }
 
@@ -319,9 +328,14 @@ impl<'a> Step<'a> {
             romaji,
             okuri,
         } = c;
-        let okuri = okuri.filter(|o| !o.is_empty());
-        let okuri_at = okuri.as_ref().map(|_| reading.chars().count());
-        reading.push_str(okuri.as_deref().unwrap_or_default());
+        let okuri_at = match okuri {
+            Okuri::Kana(okuri) => {
+                let at = reading.chars().count();
+                reading.push_str(&okuri);
+                Some(at)
+            }
+            Okuri::None | Okuri::Pending => None,
+        };
         if reading.is_empty() {
             return State::default();
         }
@@ -393,14 +407,16 @@ impl<'a> Step<'a> {
 
     fn flush_composing(&self, c: &mut Composing) {
         if let Some(rule) = self.engine.kana.flush(&mut c.romaji) {
-            c.target().push_str(&rule.hira);
+            c.push(&rule.hira);
         }
     }
 
     fn commit_composing(&mut self, mut c: Composing, form: Form) {
         self.flush_composing(&mut c);
         let mut text = c.kana;
-        text.push_str(c.okuri.as_deref().unwrap_or_default());
+        if let Okuri::Kana(okuri) = c.okuri {
+            text.push_str(&okuri);
+        }
         self.commit_direct(&form.convert(&text));
     }
 
@@ -478,24 +494,36 @@ impl Form {
 }
 
 impl Composing {
-    fn target(&mut self) -> &mut String {
+    fn push(&mut self, text: &str) {
         match &mut self.okuri {
-            Some(okuri) => okuri,
-            None => &mut self.kana,
+            Okuri::None => self.kana.push_str(text),
+            Okuri::Pending if text.is_empty() => {}
+            Okuri::Pending => self.okuri = Okuri::Kana(text.to_string()),
+            Okuri::Kana(okuri) => okuri.push_str(text),
         }
     }
 
     fn backspace(mut self) -> State {
         if self.romaji.pop().is_none() {
-            self.target().pop();
+            match &mut self.okuri {
+                Okuri::None => {
+                    self.kana.pop();
+                }
+                Okuri::Pending => {}
+                Okuri::Kana(okuri) => {
+                    okuri.pop();
+                    if okuri.is_empty() {
+                        self.okuri = Okuri::Pending;
+                    }
+                }
+            }
         }
-        if self.romaji.is_empty() && self.okuri.as_deref() == Some("") {
-            self.okuri = None;
+        if self.romaji.is_empty() && matches!(self.okuri, Okuri::Pending) {
+            self.okuri = Okuri::None;
         }
-        if self.kana.is_empty() && self.romaji.is_empty() && self.okuri.is_none() {
-            State::default()
-        } else {
-            State::Composing(self)
+        match self.okuri {
+            Okuri::None if self.kana.is_empty() && self.romaji.is_empty() => State::default(),
+            _ => State::Composing(self),
         }
     }
 }
@@ -588,10 +616,10 @@ impl Converting {
                 let stem = char_slice(&self.reading, 0, at).len();
                 (
                     self.reading[..stem].to_string(),
-                    Some(self.reading[stem..].to_string()),
+                    Okuri::Kana(self.reading[stem..].to_string()),
                 )
             }
-            None => (self.reading, None),
+            None => (self.reading, Okuri::None),
         };
         Composing {
             kana,
@@ -630,9 +658,13 @@ impl State {
             State::Idle { romaji } => (vec![input(romaji.clone())], romaji.chars().count(), None),
             State::Composing(c) => {
                 let mut text = format!("▽{}", form.convert(&c.kana));
-                if let Some(okuri) = &c.okuri {
-                    text.push('*');
-                    text.push_str(&form.convert(okuri));
+                match &c.okuri {
+                    Okuri::None => {}
+                    Okuri::Pending => text.push('*'),
+                    Okuri::Kana(okuri) => {
+                        text.push('*');
+                        text.push_str(&form.convert(okuri));
+                    }
                 }
                 text.push_str(&c.romaji);
                 let cursor = text.chars().count();

@@ -65,7 +65,12 @@ enum State {
     Composing(Composing),   // ▽
     Converting(Converting), // ▼
 }
-struct Composing { kana: String, romaji: String, okuri: Option<String> }
+struct Composing { kana: String, romaji: String, okuri: Okuri }
+enum Okuri {
+    None,         // 送り仮名なし。romaji は kana の続き
+    Pending,      // 送り仮名を始めたが、まだかなが出ていない。romaji は送り仮名の続き
+    Kana(String), // 送り仮名のかな (空でない)。romaji はその続き
+}
 struct Converting {
     reading: String,
     okuri: Option<usize>,         // 送り仮名の開始位置。区切り直しと ▽ への戻りで使う
@@ -76,7 +81,7 @@ struct Converting {
 }
 ```
 
-`Composing.kana` は常にひらがなで持ちます。カタカナモードでは表示と確定のときだけカタカナにします。`okuri` が `Some` のとき、送り仮名の入力中です。
+`Composing.kana` は常にひらがなで持ちます。カタカナモードでは表示と確定のときだけカタカナにします。`okuri` が `None` でないとき、送り仮名の入力中です。
 
 ### Idle (かなモード)
 
