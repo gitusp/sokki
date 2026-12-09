@@ -2,7 +2,8 @@
 # Installs build/Sokki.app into ~/Library/Input Methods and registers it with the system.
 # Run scripts/build-macos.sh first. Enabling sokki is left to System Settings.
 #
-# 1. Builds system.dict with `sokki dict build` when it is missing.
+# 1. Builds system.dict with `sokki dict build` when sokki cannot convert with the one there,
+#    as when it is missing or of an older format.
 # 2. Replaces the installed app.
 # 3. Stops a running Sokki, so the system starts the new one on the next key.
 # 4. Registers the app and checks that its five input modes are registered.
@@ -11,11 +12,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-case "${XDG_DATA_HOME:-}" in
-/*) data_home=$XDG_DATA_HOME ;;
-*) data_home=$HOME/.local/share ;;
-esac
-if [ ! -f "$data_home/sokki/system.dict" ]; then
+if ! cargo run --release --locked -q -p sokki-cli -- convert か >/dev/null 2>&1; then
 	cargo run --release --locked -p sokki-cli -- dict build
 fi
 
