@@ -59,8 +59,8 @@ fn describe(view: &View) -> String {
     }
     if let Some(list) = &view.candidates {
         line.push_str(&format!("  ({}/{})", list.page + 1, list.pages));
-        for (i, item) in list.items.iter().enumerate() {
-            let label = format!("{}.{item}", i + 1);
+        for (i, (label, item)) in list.labels.iter().zip(&list.items).enumerate() {
+            let label = format!("{label}.{item}");
             if i == list.selected {
                 line.push_str(&format!(" [{label}]"));
             } else {
@@ -176,8 +176,8 @@ fn draw(out: &mut impl Write, text: &str, view: &View, last: &str) -> io::Result
     }
     queue!(out, Print("\r\n\r\n"))?;
     if let Some(list) = &view.candidates {
-        for (i, item) in list.items.iter().enumerate() {
-            let label = format!("{}.{item}", i + 1);
+        for (i, (label, item)) in list.labels.iter().zip(&list.items).enumerate() {
+            let label = format!("{label}.{item}");
             if i == list.selected {
                 queue!(out, PrintStyledContent(label.reverse()), Print("  "))?;
             } else {
@@ -254,12 +254,13 @@ mod tests {
             cursor: 6,
             candidates: Some(CandidateList {
                 items: vec!["が".into(), "蛾".into()],
+                labels: vec!["a".into(), "s".into()],
                 selected: 1,
                 page: 0,
                 pages: 2,
             }),
         };
-        assert_eq!(describe(&view), "[あ] ▼私の|名前[が]t  (1/2) 1.が [2.蛾]");
+        assert_eq!(describe(&view), "[あ] ▼私の|名前[が]t  (1/2) a.が [s.蛾]");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use crate::convert::{Candidate, Context, Request, Segment};
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
-use crate::keymap::{self, Action};
+use crate::keymap::{self, Action, CandidateLabels};
 use crate::view::{CandidateList, PreeditSpan, SpanStyle, View};
 
 use super::{Engine, InputMode, Response};
@@ -256,9 +256,11 @@ impl<'a> Step<'a> {
     }
 
     fn converting(&mut self, mut v: Converting, ev: KeyEvent) -> State {
-        let page_size = self.engine.config.page_size;
-        if let (true, Some(d @ '1'..='9')) = (v.window, plain_char(ev)) {
-            v.pick(d as usize - '1' as usize, page_size);
+        let labels = &self.engine.config.candidate_labels;
+        let page_size = labels.page_size();
+        let label = plain_char(ev).and_then(|c| labels.chars().position(|label| label == c));
+        if let (true, Some(index)) = (v.window, label) {
+            v.pick(index, page_size);
             return State::Converting(v);
         }
         match self.action(keymap::Context::Converting, ev) {
@@ -631,7 +633,8 @@ impl Converting {
         }
     }
 
-    fn candidate_list(&self, page_size: usize) -> CandidateList {
+    fn candidate_list(&self, labels: &CandidateLabels) -> CandidateList {
+        let page_size = labels.page_size();
         let seg = &self.segments[self.focus];
         let candidates = &seg.segment.candidates;
         let page = seg.selected / page_size;
@@ -642,6 +645,11 @@ impl Converting {
                 .iter()
                 .map(|c| c.surface.clone())
                 .collect(),
+            labels: labels
+                .chars()
+                .take(last - first)
+                .map(String::from)
+                .collect(),
             selected: seg.selected - first,
             page,
             pages: candidates.len().div_ceil(page_size),
@@ -650,7 +658,7 @@ impl Converting {
 }
 
 impl State {
-    pub(super) fn view(&self, mode: InputMode, page_size: usize) -> View {
+    pub(super) fn view(&self, mode: InputMode, labels: &CandidateLabels) -> View {
         let form = Form::of(mode);
         let input = |text: String| PreeditSpan {
             text,
@@ -691,7 +699,7 @@ impl State {
                 if !v.trailing_romaji.is_empty() {
                     spans.push(input(v.trailing_romaji.clone()));
                 }
-                let candidates = v.window.then(|| v.candidate_list(page_size));
+                let candidates = v.window.then(|| v.candidate_list(labels));
                 (spans, cursor, candidates)
             }
         };

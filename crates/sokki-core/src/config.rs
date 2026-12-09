@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::keymap::{self, Keymap, KeymapError};
+use crate::keymap::{self, CandidateLabels, Keymap, KeymapError};
 
 /// XDG base directories for sokki. Each variable is honored only when it holds an absolute
 /// path, and the fallbacks are the XDG defaults on every OS, macOS included.
@@ -83,8 +83,9 @@ pub struct Config {
     /// File name of a kana rule file in the config directory, `kana-rule.conf` by default.
     /// The built-in table is used when the file does not exist.
     pub kana_rule: String,
-    /// Candidates shown per page in the candidate window, 1 to 9 so that a digit picks each.
-    pub page_size: usize,
+    /// Keys that pick from the candidate window, `123456789` by default. Their count is the
+    /// number of candidates on a page.
+    pub candidate_labels: CandidateLabels,
     /// The bindings in `keymap.toml` with the file's `[keymap.<context>]` tables over them.
     pub keymap: Keymap,
 }
@@ -94,8 +95,7 @@ pub struct Config {
 #[serde(default, deny_unknown_fields)]
 struct ConfigFile {
     kana_rule: String,
-    #[serde(deserialize_with = "page_size")]
-    page_size: usize,
+    candidate_labels: CandidateLabels,
     keymap: keymap::Tables,
 }
 
@@ -103,7 +103,7 @@ impl Default for ConfigFile {
     fn default() -> Self {
         ConfigFile {
             kana_rule: "kana-rule.conf".into(),
-            page_size: 9,
+            candidate_labels: CandidateLabels::default(),
             keymap: keymap::Tables::new(),
         }
     }
@@ -114,7 +114,7 @@ impl Default for Config {
         let file = ConfigFile::default();
         Config {
             kana_rule: file.kana_rule,
-            page_size: file.page_size,
+            candidate_labels: file.candidate_labels,
             keymap: Keymap::default(),
         }
     }
@@ -143,7 +143,7 @@ impl Config {
             })?;
         Ok(Config {
             kana_rule: file.kana_rule,
-            page_size: file.page_size,
+            candidate_labels: file.candidate_labels,
             keymap,
         })
     }
@@ -156,15 +156,6 @@ impl Config {
             Some(text) => crate::KanaTable::parse(&text)
                 .map_err(|source| ConfigError::KanaRule { path, source }),
         }
-    }
-}
-
-fn page_size<'de, D: serde::Deserializer<'de>>(de: D) -> Result<usize, D::Error> {
-    let n = <usize as serde::Deserialize>::deserialize(de)?;
-    if (1..=9).contains(&n) {
-        Ok(n)
-    } else {
-        Err(serde::de::Error::custom("page_size must be 1 to 9"))
     }
 }
 
@@ -231,7 +222,7 @@ mod tests {
         );
         let config = Config::load(&paths).unwrap();
         assert_eq!(config.kana_rule, "azik.conf");
-        assert_eq!(config.page_size, 9);
+        assert_eq!(config.candidate_labels, CandidateLabels::default());
         let table = config.load_kana_table(&paths).unwrap();
         assert_eq!(table.get("ka").unwrap().hira, "カ");
         assert!(table.get("ki").is_none());
@@ -244,12 +235,23 @@ mod tests {
             Config::load(&unknown),
             Err(ConfigError::Toml { .. })
         ));
-        let zero = config_dir_with("zero", &[("config.toml", "page_size = 0\n")]);
-        assert!(matches!(Config::load(&zero), Err(ConfigError::Toml { .. })));
-        let ten = config_dir_with("ten", &[("config.toml", "page_size = 10\n")]);
-        assert!(matches!(Config::load(&ten), Err(ConfigError::Toml { .. })));
-        let five = config_dir_with("five", &[("config.toml", "page_size = 5\n")]);
-        assert_eq!(Config::load(&five).unwrap().page_size, 5);
+        for (name, labels) in [
+            ("none", ""),
+            ("ten", "1234567890"),
+            ("twice", "aba"),
+            ("blank", "a b"),
+        ] {
+            let paths = config_dir_with(
+                name,
+                &[("config.toml", &format!("candidate_labels = {labels:?}\n"))],
+            );
+            assert!(
+                matches!(Config::load(&paths), Err(ConfigError::Toml { .. })),
+                "{labels:?}"
+            );
+        }
+        let five = config_dir_with("five", &[("config.toml", "candidate_labels = \"asdfg\"\n")]);
+        assert_eq!(Config::load(&five).unwrap().candidate_labels.page_size(), 5);
     }
 
     fn keymap_error(name: &str, config: &str) -> KeymapError {

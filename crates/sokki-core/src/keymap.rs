@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::key::{Key, KeyEvent, KeyParseError, Modifiers, parse_key};
 
@@ -117,6 +117,45 @@ impl Keymap {
 impl Default for Keymap {
     fn default() -> Self {
         Self::with_overrides(&Tables::new()).expect("keymap.toml compiles")
+    }
+}
+
+/// Keys that pick from an open candidate window, one per candidate on a page: 1 to 9
+/// distinct printable characters.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct CandidateLabels(Vec<char>);
+
+impl CandidateLabels {
+    pub fn page_size(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn chars(&self) -> impl Iterator<Item = char> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+impl Default for CandidateLabels {
+    fn default() -> Self {
+        CandidateLabels("123456789".chars().collect())
+    }
+}
+
+impl TryFrom<String> for CandidateLabels {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        let labels: Vec<char> = text.chars().collect();
+        let distinct: HashSet<char> = labels.iter().copied().collect();
+        let printable = labels.iter().all(|c| !c.is_control() && !c.is_whitespace());
+        if (1..=9).contains(&labels.len()) && distinct.len() == labels.len() && printable {
+            Ok(CandidateLabels(labels))
+        } else {
+            Err(format!(
+                "candidate_labels must be 1 to 9 distinct printable characters, not {text:?}"
+            ))
+        }
     }
 }
 

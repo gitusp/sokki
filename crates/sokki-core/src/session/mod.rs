@@ -105,7 +105,8 @@ impl Session {
     }
 
     pub fn view(&self) -> View {
-        self.state.view(self.mode, self.engine.config.page_size)
+        self.state
+            .view(self.mode, &self.engine.config.candidate_labels)
     }
 
     pub fn mode(&self) -> InputMode {

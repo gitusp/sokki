@@ -30,8 +30,10 @@ pub enum SpanStyle {
 /// The candidate window for the focused bunsetsu, one page at a time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CandidateList {
-    /// Candidates on the current page, labelled `1` to `9` in order.
+    /// Candidates on the current page.
     pub items: Vec<String>,
+    /// The key that picks each of `items`, from `candidate_labels` in the config.
+    pub labels: Vec<String>,
     /// Index into `items` of the selected candidate.
     pub selected: usize,
     pub page: usize,

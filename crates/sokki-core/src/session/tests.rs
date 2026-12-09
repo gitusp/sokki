@@ -431,7 +431,7 @@ mod converting {
     fn page_keys_turn_the_window() {
         let mut s = Session::new(Arc::new(Engine {
             config: Config {
-                page_size: 2,
+                candidate_labels: "12".to_string().try_into().unwrap(),
                 ..Config::default()
             },
             kana: KanaTable::builtin(),
@@ -582,6 +582,28 @@ mod keymap {
         let first = focused_text(&s);
         assert_eq!(type_keys(&mut s, "xa"), format!("{first}ぁ"));
         assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn candidate_labels_size_the_page_and_pick_only_from_an_open_window() {
+        let mut s = session_with_config("candidate_labels = \"asdfjkl\"\n");
+        type_keys(&mut s, "Kanji<space><space><space>");
+        let list = s.view().candidates.expect("the window opens");
+        assert_eq!(list.items.len(), 7);
+        assert_eq!(list.labels, ["a", "s", "d", "f", "j", "k", "l"]);
+        assert_eq!(list.selected, 2);
+        let mut nine = session();
+        type_keys(&mut nine, "Kanji<space><space>");
+        let eighth = nine.view().candidates.unwrap().items[7].clone();
+        type_keys(&mut s, "<pagedown>");
+        assert_eq!(s.view().candidates.unwrap().items[0], eighth);
+        type_keys(&mut s, "<pageup><space><space>");
+        assert_eq!(s.view().candidates.unwrap().selected, 2);
+        assert_eq!(type_keys(&mut s, "s"), "");
+        assert_eq!(s.view().candidates, None);
+        assert_eq!(focused_text(&s), list.items[1]);
+        assert_eq!(type_keys(&mut s, "s"), list.items[1]);
+        assert_eq!(preedit(&s), "s");
     }
 
     #[test]
