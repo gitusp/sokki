@@ -1,0 +1,5 @@
+module SokkiFFI {
+    header "SokkiFFI.h"
+    link "sokki_ffi"
+    export *
+}

@@ -1,2 +1,7 @@
 /target
 /.claude/
+/build/
+/macos/.build/
+/macos/.swiftpm/
+/macos/Sources/SokkiFFI/SokkiFFI.h
+/macos/Sources/SokkiKit/Generated/
