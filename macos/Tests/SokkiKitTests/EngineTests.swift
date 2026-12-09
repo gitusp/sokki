@@ -40,14 +40,7 @@ final class EngineTests: XCTestCase {
 
     /// Types Shift+k, a, Shift+k, u, Return as key events through KeyMapping and the FFI.
     func testKaKuThenReturnCommitsTheVerb() throws {
-        let dictionary = realDictionary()
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: dictionary.path), "no \(dictionary.path); run `sokki dict build`")
-        let dirs = try scratchDirs()
-        try FileManager.default.createSymbolicLink(
-            at: dirs.data.appendingPathComponent("system.dict"), withDestinationURL: dictionary)
-        let engine = try SokkiEngine.withDirs(configDir: dirs.config.path, dataDir: dirs.data.path, cacheDir: dirs.cache.path)
-        let session = SokkiSession(engine: engine)
-
+        let session = SokkiSession(engine: try realEngine(), text: FixedText(nil))
         let events = [
             keyDown(kVK_ANSI_K, "K", [.shift]),
             keyDown(kVK_ANSI_A, "a"),
@@ -57,14 +50,67 @@ final class EngineTests: XCTestCase {
         ]
         var committed = ""
         for event in events {
-            guard case .key(let key) = keyInput(for: event) else {
-                return XCTFail("\(event) did not map to a key")
-            }
-            let response = session.handleKey(event: key)
+            let response = press(session, event)
             XCTAssertTrue(response.handled)
             committed += response.commit
         }
         XCTAssertEqual(committed, "書く")
         XCTAssertEqual(session.view().preedit, [])
     }
+
+    /// The session reads the text through the Swift `SurroundingText` once, as ▽ turns into ▼.
+    func testTheTextBeforeReachesTheConversion() throws {
+        let engine = try realEngine()
+        func convertNe(_ around: Surroundings?) throws -> (String, Int) {
+            let text = FixedText(around)
+            let session = SokkiSession(engine: engine, text: text)
+            for event in [keyDown(kVK_ANSI_N, "N", [.shift]), keyDown(kVK_ANSI_E, "e"), keyDown(kVK_Space, " ")] {
+                _ = press(session, event)
+            }
+            return (session.view().preedit[1].text, text.reads)
+        }
+        let (alone, readsAlone) = try convertNe(nil)
+        XCTAssertEqual(alone, "音")
+        XCTAssertEqual(readsAlone, 1)
+        let (afterWeather, _) = try convertNe(Surroundings(before: "いい天気です", after: ""))
+        XCTAssertEqual(afterWeather, "ね")
+    }
+}
+
+/// A client text field that gives fixed text and counts how often the session reads it.
+private final class FixedText: SurroundingText, @unchecked Sendable {
+    private let around: Surroundings?
+    private(set) var reads = 0
+
+    init(_ around: Surroundings?) {
+        self.around = around
+    }
+
+    func read() -> Surroundings? {
+        reads += 1
+        return around
+    }
+}
+
+/// An engine on the dictionary `sokki dict build` wrote. Skips when there is none, or when it
+/// is of another format.
+private func realEngine() throws -> SokkiEngine {
+    let dictionary = realDictionary()
+    try XCTSkipUnless(FileManager.default.fileExists(atPath: dictionary.path), "no \(dictionary.path); run `sokki dict build`")
+    let dirs = try scratchDirs()
+    try FileManager.default.createSymbolicLink(
+        at: dirs.data.appendingPathComponent("system.dict"), withDestinationURL: dictionary)
+    do {
+        return try SokkiEngine.withDirs(configDir: dirs.config.path, dataDir: dirs.data.path, cacheDir: dirs.cache.path)
+    } catch EngineError.Dictionary(message: let message) {
+        throw XCTSkip(message)
+    }
+}
+
+private func press(_ session: SokkiSession, _ event: NSEvent) -> Response {
+    guard case .key(let key) = keyInput(for: event) else {
+        XCTFail("\(event) did not map to a key")
+        return Response(handled: false, commit: "")
+    }
+    return session.handleKey(event: key)
 }

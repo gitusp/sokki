@@ -173,6 +173,27 @@ fn config_error(e: ConfigError) -> EngineError {
     }
 }
 
+/// The client's text around the preedit.
+#[derive(uniffi::Record, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Surroundings {
+    /// Text up to the start of the preedit.
+    pub before: String,
+    /// Text from the end of the preedit.
+    pub after: String,
+}
+
+/// The client text field a session types into. The frontend implements it over the client.
+///
+/// The session calls `read` while it handles the key that starts a conversion, on the thread
+/// that called `handle_key`, with the session's lock held. An implementation must only query
+/// the client. It must never call back into the session, which would wait on that lock forever.
+#[uniffi::export(callback_interface)]
+pub trait SurroundingText: Send + Sync {
+    /// The text around the preedit, the preedit itself left out. `None` when the client does
+    /// not give its text, which converts like an empty text field.
+    fn read(&self) -> Option<Surroundings>;
+}
+
 /// Input state for one text field.
 #[derive(uniffi::Object)]
 pub struct SokkiSession(Mutex<sokki_core::Session>);
@@ -180,8 +201,12 @@ pub struct SokkiSession(Mutex<sokki_core::Session>);
 #[uniffi::export]
 impl SokkiSession {
     #[uniffi::constructor]
-    pub fn new(engine: Arc<SokkiEngine>) -> Self {
-        let session = sokki_core::Session::new(Arc::clone(&engine.0), Box::new(|| None));
+    pub fn new(engine: Arc<SokkiEngine>, text: Box<dyn SurroundingText>) -> Self {
+        let text = move || {
+            let Surroundings { before, after } = text.read()?;
+            Some(sokki_core::Surroundings { before, after })
+        };
+        let session = sokki_core::Session::new(Arc::clone(&engine.0), Box::new(text));
         SokkiSession(Mutex::new(session))
     }
 
