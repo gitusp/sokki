@@ -35,7 +35,26 @@ pub enum ConfigError {
 
 impl Paths {
     pub fn from_env() -> Result<Self, ConfigError> {
-        todo!()
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        Self::resolve(var("HOME"), var)
+    }
+
+    fn resolve(
+        home: Option<PathBuf>,
+        var: impl Fn(&str) -> Option<PathBuf>,
+    ) -> Result<Self, ConfigError> {
+        let base = |name: &str, fallback: &str| {
+            var(name)
+                .filter(|p| p.is_absolute())
+                .or_else(|| home.as_ref().map(|h| h.join(fallback)))
+                .map(|p| p.join("sokki"))
+                .ok_or(ConfigError::NoHome)
+        };
+        Ok(Paths {
+            config_dir: base("XDG_CONFIG_HOME", ".config")?,
+            data_dir: base("XDG_DATA_HOME", ".local/share")?,
+            cache_dir: base("XDG_CACHE_HOME", ".cache")?,
+        })
     }
 
     pub fn config_file(&self) -> PathBuf {
@@ -82,5 +101,31 @@ impl Config {
     pub fn load_kana_table(&self, paths: &Paths) -> Result<crate::KanaTable, ConfigError> {
         let _ = paths;
         todo!()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xdg_variables_win_only_when_absolute() {
+        let paths = Paths::resolve(Some("/home/u".into()), |name| match name {
+            "XDG_CONFIG_HOME" => Some("/xdg/config".into()),
+            "XDG_DATA_HOME" => Some("relative/data".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(paths.config_dir, PathBuf::from("/xdg/config/sokki"));
+        assert_eq!(paths.data_dir, PathBuf::from("/home/u/.local/share/sokki"));
+        assert_eq!(paths.cache_dir, PathBuf::from("/home/u/.cache/sokki"));
+    }
+
+    #[test]
+    fn no_home_and_no_variable_is_an_error() {
+        assert!(matches!(
+            Paths::resolve(None, |_| None),
+            Err(ConfigError::NoHome)
+        ));
     }
 }
