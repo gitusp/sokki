@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sokki-core", "crates/sokki-cli"]
+members = ["crates/sokki-core", "crates/sokki-cli", "crates/sokki-ffi"]
 
 [workspace.package]
 edition = "2024"

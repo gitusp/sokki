@@ -2,7 +2,7 @@
 
 SKK の操作感で入力し、文脈を見た連文節変換で漢字にする日本語 IME です。コアは Rust で書いています。
 
-まだ開発中です。OS ごとの UI (フロントエンド) はありません。`sokki` コマンドでコアを試せます。
+まだ開発中です。macOS では入力ソースとして使えます。手順は [docs/macos.md](docs/macos.md) にあります。ほかの OS の UI (フロントエンド) はまだありません。`sokki` コマンドでコアを試せます。
 
 ## SKK との違い
 
@@ -99,6 +99,13 @@ sokki eval evaluation.tsv   # Mozc の src/data/dictionary_oss/evaluation.tsv �
 ```
 
 テストは `crates/sokki-core/testdata/mini/` の小さな辞書を使います。この辞書は `scripts/extract_mini.py` が Mozc のデータから作ります。
+
+macOS の入力メソッドは `macos/` にあり、`crates/sokki-ffi` の UniFFI バインディングでコアを呼びます。Swift のテストは `scripts/build-macos.sh` のあとに実行します。
+
+```sh
+scripts/build-macos.sh
+swift test --package-path macos
+```
 
 ## ライセンス
 
