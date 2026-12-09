@@ -11,19 +11,20 @@ use crossterm::{cursor, execute, queue};
 use sokki_core::key::parse_keys;
 use sokki_core::{Engine, InputMode, Key, KeyEvent, Modifiers, Paths, Session, SpanStyle, View};
 
-fn load_engine() -> Result<Engine, String> {
-    let paths = Paths::from_env().map_err(|e| e.to_string())?;
-    Engine::load(&paths).map_err(|e| e.to_string())
+use crate::{paths, take_switch};
+
+fn load_engine(paths: &Paths) -> Result<Engine, String> {
+    Engine::load(paths).map_err(|e| e.to_string())
 }
 
-pub fn keys(args: &[String]) -> Result<(), String> {
-    let (notation, trace) = match args {
-        [notation] => (notation, false),
-        [notation, flag] | [flag, notation] if flag == "--trace" => (notation, true),
-        _ => return Err("usage: sokki keys <notation> [--trace]".into()),
+pub fn keys(mut args: Vec<String>) -> Result<(), String> {
+    let paths = paths(&mut args)?;
+    let trace = take_switch(&mut args, "--trace");
+    let [notation] = &args[..] else {
+        return Err("usage: sokki keys [--trace] [--data-dir <dir>] <notation>".into());
     };
     let keys = parse_keys(notation).map_err(|e| e.to_string())?;
-    let mut session = Session::new(Arc::new(load_engine()?));
+    let mut session = Session::new(Arc::new(load_engine(&paths)?));
     let mut committed = String::new();
     for ev in keys {
         let response = session.handle_key(ev);
@@ -81,11 +82,12 @@ fn mode_label(mode: InputMode) -> &'static str {
     }
 }
 
-pub fn repl(args: &[String]) -> Result<(), String> {
+pub fn repl(mut args: Vec<String>) -> Result<(), String> {
+    let paths = paths(&mut args)?;
     if !args.is_empty() {
-        return Err("usage: sokki repl".into());
+        return Err("usage: sokki repl [--data-dir <dir>]".into());
     }
-    let engine = Arc::new(load_engine()?);
+    let engine = Arc::new(load_engine(&paths)?);
     let mut session = Session::new(Arc::clone(&engine));
     let text = with_raw_terminal(|out| run(&mut session, out)).map_err(|e| e.to_string())?;
     println!("{text}");

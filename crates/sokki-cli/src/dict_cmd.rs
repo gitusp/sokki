@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use sokki_core::dict::{self, MozcSource, SystemDict};
 use sokki_core::{Converter, History, Left, Paths, Request, Segment};
 
+use crate::{paths, take_option, take_switch};
+
 const MOZC_COMMIT: &str = "2b9916deb8204f121a91e6ddad7bf88f0567d706";
 const DICTIONARIES: usize = 10;
 const FILES: [(&str, &str); 14] = [
@@ -25,23 +27,18 @@ const FILES: [(&str, &str); 14] = [
     ("rules", "boundary.def"),
 ];
 
-fn paths() -> Result<Paths, String> {
-    Paths::from_env().map_err(|e| e.to_string())
-}
-
 fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
 }
 
-pub fn dict(args: &[String]) -> Result<(), String> {
-    let mozc = match args {
-        [build] if build == "build" => None,
-        [build, flag, dir] if build == "build" && flag == "--mozc" => Some(PathBuf::from(dir)),
-        _ => return Err("usage: sokki dict build [--mozc <dir>]".into()),
-    };
-    let paths = paths()?;
+pub fn dict(mut args: Vec<String>) -> Result<(), String> {
+    let paths = paths(&mut args)?;
+    let mozc = take_option(&mut args, "--mozc")?;
+    if args != ["build"] {
+        return Err("usage: sokki dict build [--mozc <dir>] [--data-dir <dir>]".into());
+    }
     let dir = match mozc {
-        Some(dir) => dir,
+        Some(dir) => PathBuf::from(dir),
         None => download(&paths.cache_dir.join(format!("mozc-{MOZC_COMMIT}")))?,
     };
 
@@ -147,11 +144,11 @@ fn top_surface(segments: &[Segment]) -> String {
         .collect()
 }
 
-pub fn convert(args: &[String]) -> Result<(), String> {
-    let [reading] = args else {
-        return Err("usage: sokki convert <reading>".into());
+pub fn convert(mut args: Vec<String>) -> Result<(), String> {
+    let paths = paths(&mut args)?;
+    let [reading] = &args[..] else {
+        return Err("usage: sokki convert [--data-dir <dir>] <reading>".into());
     };
-    let paths = paths()?;
     let history_path = paths.history_file();
     let history = History::load(&history_path).map_err(io_error(&history_path))?;
     let converter = Converter::new(open_dict(&paths)?, history, None);
@@ -171,11 +168,11 @@ pub fn convert(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn eval(args: &[String]) -> Result<(), String> {
-    let (tsv, all) = match args {
-        [tsv] => (tsv, false),
-        [tsv, flag] if flag == "--all" => (tsv, true),
-        _ => return Err("usage: sokki eval <evaluation.tsv> [--all]".into()),
+pub fn eval(mut args: Vec<String>) -> Result<(), String> {
+    let paths = paths(&mut args)?;
+    let all = take_switch(&mut args, "--all");
+    let [tsv] = &args[..] else {
+        return Err("usage: sokki eval [--all] [--data-dir <dir>] <evaluation.tsv>".into());
     };
     let text = std::fs::read_to_string(tsv).map_err(io_error(Path::new(tsv)))?;
     let rows: Vec<(&str, &str)> = text
@@ -188,7 +185,6 @@ pub fn eval(args: &[String]) -> Result<(), String> {
         return Err(format!("{tsv}: no `OK:` rows with `Conversion Expected`"));
     }
 
-    let paths = paths()?;
     let started = Instant::now();
     let dict = open_dict(&paths)?;
     let load = started.elapsed();
