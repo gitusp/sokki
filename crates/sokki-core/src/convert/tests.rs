@@ -13,7 +13,6 @@ fn request<'a>(reading: &'a str, left: Left<'a>) -> Request<'a> {
 
 const START: Left<'static> = Left { text: "", rid: 0 };
 
-/// `(start, end, top surface)` per segment.
 fn tops(segments: &[Segment]) -> Vec<(usize, usize, &str)> {
     segments
         .iter()
@@ -29,7 +28,6 @@ fn surfaces(segment: &Segment) -> Vec<&str> {
         .collect()
 }
 
-/// Converts `reading` as one bunsetsu and returns its candidate `surface`.
 fn candidate(
     conv: &Converter,
     ctx: &Context,
@@ -50,7 +48,6 @@ fn candidate(
         .clone()
 }
 
-/// Converts `reading`, commits `surface` for it, and returns the candidate.
 fn choose(conv: &Converter, ctx: &mut Context, reading: &str, okuri: Option<usize>, surface: &str) {
     let chosen = candidate(conv, ctx, reading, okuri, surface);
     conv.commit(ctx, &[(reading, &chosen)]);
@@ -180,7 +177,6 @@ fn a_candidate_never_spans_two_bunsetsu() {
     let conv = mini_converter();
     let segments = conv.convert(&request("きょうはいいてんきですね", START));
     let list = surfaces(&segments[1]);
-    // いい天気 is one dictionary entry; いい + 転機 has a boundary between the words.
     assert!(list.contains(&"良い天気ですね"), "{list:?}");
     assert!(!list.contains(&"いい転機ですね"), "{list:?}");
 }
@@ -251,7 +247,6 @@ fn the_same_reading_learns_a_different_choice_after_each_left_bunsetsu() {
     conv.commit_direct(&mut after_letter, "を");
     assert_eq!(top(&conv, &after_letter, "かく", Some(1)), "書く");
 
-    // Inside one conversion, the bunsetsu before is the left context.
     assert_eq!(
         top(&conv, &Context::default(), "えをかく", None),
         "絵を描く"
@@ -267,7 +262,6 @@ fn learning_survives_a_save_and_load() {
     let dir = TempDir::new();
     let path = dir.path().join("sub").join("history.tsv");
     let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
-    // The file is tab-separated, so a left bunsetsu holding a tab and a newline tests escaping.
     let left = "tab\tand\nline";
     let mut ctx = Context::default();
     conv.commit_direct(&mut ctx, left);

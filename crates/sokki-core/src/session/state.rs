@@ -1,6 +1,3 @@
-//! The SKK state machine. Each handler is one `match` on the key, with one arm per row of the
-//! key tables in `docs/design.md`.
-
 use crate::convert::{Candidate, Context, Request, Segment};
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
@@ -8,15 +5,10 @@ use crate::view::{CandidateList, PreeditSpan, SpanStyle, View};
 
 use super::{Engine, InputMode, Response};
 
-/// Where a session is in SKK's input cycle. ASCII and full-width modes stay `Idle`.
 #[derive(Debug)]
 pub(super) enum State {
-    Idle {
-        romaji: String,
-    },
-    /// ▽
+    Idle { romaji: String },
     Composing(Composing),
-    /// ▼
     Converting(Converting),
 }
 
@@ -30,24 +22,18 @@ impl Default for State {
 
 #[derive(Debug, Default)]
 pub(super) struct Composing {
-    /// The reading before any okurigana, always hiragana.
     kana: String,
-    /// Romaji not yet turned into kana. It belongs to the okurigana once `okuri` is `Some`.
     romaji: String,
-    /// Okurigana, started by an uppercase letter. `Some("")` until its first kana appears.
     okuri: Option<String>,
 }
 
 #[derive(Debug)]
 pub(super) struct Converting {
-    /// The whole reading in hiragana, okurigana included.
     reading: String,
-    /// Char offset in `reading` where the okurigana starts.
     okuri: Option<usize>,
     segments: Vec<SegmentState>,
     focus: usize,
     window: bool,
-    /// Romaji left by the okurigana, as the second `t` of `TukaTta`. The next key continues it.
     trailing_romaji: String,
 }
 
@@ -57,7 +43,6 @@ struct SegmentState {
     selected: usize,
 }
 
-/// The kana a mode commits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
     Hiragana,
@@ -65,8 +50,6 @@ enum Form {
     Hankaku,
 }
 
-/// The modifiers the state machine tells apart. Shift on a character key is already in the
-/// character, so `Char('K')` arrives with `None`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mods {
     None,
@@ -90,7 +73,6 @@ fn split(ev: KeyEvent) -> (Key, Mods) {
     }
 }
 
-/// The text the application inserts for a key it receives, if any.
 fn printable(ev: KeyEvent) -> Option<char> {
     match split(ev) {
         (Key::Char(c), Mods::None) if !c.is_control() => Some(c),
@@ -99,8 +81,6 @@ fn printable(ev: KeyEvent) -> Option<char> {
     }
 }
 
-/// One key's worth of work on a session: the shared engine, the session's mode and context, and
-/// the response being built.
 pub(super) struct Step<'a> {
     engine: &'a Engine,
     mode: &'a mut InputMode,
@@ -137,7 +117,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Commits everything pending, as on focus loss.
     pub(super) fn flush(&mut self, state: State) {
         match state {
             State::Idle { mut romaji } => self.flush_romaji(&mut romaji),
@@ -305,7 +284,6 @@ impl<'a> Step<'a> {
         State::Converting(v)
     }
 
-    /// Starts okurigana at an uppercase letter, following the steps in `docs/design.md`.
     fn start_okuri(&mut self, mut c: Composing, base: char) -> State {
         let kana = &self.engine.kana;
         let typed = format!("{}{base}", c.romaji);
@@ -322,7 +300,6 @@ impl<'a> Step<'a> {
         self.feed_composing(c, base)
     }
 
-    /// Feeds romaji to ▽, and converts as soon as the okurigana has a kana.
     fn feed_composing(&mut self, mut c: Composing, ch: char) -> State {
         for fed in self.engine.kana.feed(&mut c.romaji, ch) {
             match fed {
@@ -365,7 +342,6 @@ impl<'a> Step<'a> {
         })
     }
 
-    /// Moves the end of the focused bunsetsu by `delta` chars and converts everything after it again.
     fn resize(&mut self, v: &mut Converting, delta: isize) {
         let len = v.reading.chars().count();
         let segment = &v.segments[v.focus].segment;
@@ -421,7 +397,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Commits the ▽ reading and its okurigana as kana.
     fn commit_composing(&mut self, mut c: Composing, form: Form) {
         self.flush_composing(&mut c);
         let mut text = c.kana;
@@ -448,7 +423,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Hands the key to the application, which inserts it if it is printable.
     fn pass(&mut self, ev: KeyEvent) {
         self.out.handled = false;
         match printable(ev) {
@@ -460,7 +434,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// The lowercase key an uppercase letter or a `<shift>` alias stands for.
     fn shifted(&self, c: char) -> Option<char> {
         if c.is_ascii_uppercase() {
             Some(c.to_ascii_lowercase())
@@ -469,8 +442,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Whether pending romaji continues with `c`, so that a command key such as `q` in `gq` is
-    /// romaji instead.
     fn romaji_takes(&self, romaji: &str, c: char) -> bool {
         !romaji.is_empty() && self.engine.kana.continues(romaji, c)
     }
@@ -507,7 +478,6 @@ impl Form {
 }
 
 impl Composing {
-    /// Where new kana goes: the okurigana once it has started, the reading before that.
     fn target(&mut self) -> &mut String {
         match &mut self.okuri {
             Some(okuri) => okuri,
@@ -515,7 +485,6 @@ impl Composing {
         }
     }
 
-    /// Deletes the last pending romaji, okurigana, or reading char, in that order.
     fn backspace(mut self) -> State {
         if self.romaji.pop().is_none() {
             self.target().pop();
@@ -568,7 +537,6 @@ impl Converting {
         self.window = false;
     }
 
-    /// Picks the `index`th candidate on the window's current page.
     fn pick(&mut self, index: usize, page_size: usize) {
         let seg = self.focused();
         let chosen = seg.selected / page_size * page_size + index;
@@ -589,7 +557,6 @@ impl Converting {
         self.window = true;
     }
 
-    /// Selects the focused bunsetsu's reading in `form`, adding it as a candidate if needed.
     fn select_form(&mut self, form: Form) {
         let segment = &self.segments[self.focus].segment;
         let reading = self.segment_reading(segment);
@@ -615,7 +582,6 @@ impl Converting {
         self.window = false;
     }
 
-    /// Returns to ▽ with the reading, keeping the okurigana and any trailing romaji.
     fn into_composing(self) -> Composing {
         let (kana, okuri) = match self.okuri {
             Some(at) => {
@@ -703,7 +669,6 @@ impl State {
     }
 }
 
-/// The chars of `s` from `start` to `end`.
 fn char_slice(s: &str, start: usize, end: usize) -> &str {
     let byte = |n: usize| s.char_indices().nth(n).map_or(s.len(), |(i, _)| i);
     &s[byte(start)..byte(end)]

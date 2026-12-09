@@ -10,9 +10,7 @@ const SHIFT: &str = "<shift>";
 #[derive(Clone, Debug)]
 pub struct KanaTable {
     rules: HashMap<String, Rule>,
-    /// Every proper prefix of a rule input.
     prefixes: HashSet<String>,
-    /// `<shift>` rules: a key and the key it stands for with Shift held.
     shifts: HashMap<char, char>,
 }
 
@@ -41,7 +39,6 @@ pub enum KanaRuleError {
     Malformed { line: usize, reason: String },
 }
 
-/// One parsed line of a rule file.
 enum Line {
     Rule(String, Rule),
     Shift(char, char),
@@ -171,7 +168,6 @@ fn parse_line(line: &str) -> Result<Line, &'static str> {
     Ok(Line::Rule(input.clone(), rule))
 }
 
-/// Removes the `<okuri>` marker and returns its byte offset.
 fn split_okuri(field: &str) -> Result<(String, Option<usize>), &'static str> {
     match field.split_once(OKURI) {
         None => Ok((field.to_string(), None)),
@@ -191,7 +187,6 @@ fn single_char(s: &str) -> Option<char> {
 mod tests {
     use super::*;
 
-    /// Feeds `romaji` and renders each output: kana as hiragana, raw characters as themselves.
     fn type_romaji(table: &KanaTable, romaji: &str) -> (String, String) {
         let mut pending = String::new();
         let mut out = String::new();

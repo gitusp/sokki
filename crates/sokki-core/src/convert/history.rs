@@ -6,23 +6,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::Candidate;
 use crate::dict::PosId;
 
-/// Most learned pairs, and separately most learned bigrams, kept. Past this the oldest go.
 const CAP: usize = 20_000;
 const HEADER: &str = "# sokki history 1";
 
 /// The learning history: which surface the user chose for a reading, and after which bunsetsu.
 #[derive(Clone, Debug)]
 pub struct History {
-    /// By reading.
     unigrams: HashMap<String, Vec<Unigram>>,
-    /// By reading.
     bigrams: HashMap<String, Vec<Bigram>>,
     unigram_count: usize,
     bigram_count: usize,
-    /// Longest learned reading, in chars, so the lattice knows how far to look.
     max_reading_chars: usize,
-    /// Milliseconds since the epoch of the latest use. Every use gets a later time than the
-    /// last, so recency is a strict order even within one millisecond.
     clock: u64,
     cap: usize,
 }
@@ -32,7 +26,6 @@ pub(crate) struct Unigram {
     pub surface: String,
     pub lid: PosId,
     pub rid: PosId,
-    /// The bunsetsu's cost before learning: word costs plus the connections inside it.
     pub cost: i32,
     pub count: u32,
     pub last_used: u64,
@@ -40,7 +33,6 @@ pub(crate) struct Unigram {
 
 #[derive(Clone, Debug)]
 struct Bigram {
-    /// Surface of the bunsetsu before this one.
     prev: String,
     surface: String,
     count: u32,
@@ -169,7 +161,6 @@ impl History {
         write_atomic(path, text.as_bytes())
     }
 
-    /// Learns that the user chose `chosen` for `reading` right after a bunsetsu shown as `prev`.
     pub(crate) fn record(&mut self, prev: &str, reading: &str, chosen: &Candidate) {
         let now = self.tick();
         let found = self
@@ -217,7 +208,6 @@ impl History {
         self.evict();
     }
 
-    /// Learned pairs for exactly this reading.
     pub(crate) fn unigrams(&self, reading: &str) -> &[Unigram] {
         self.unigrams.get(reading).map_or(&[], Vec::as_slice)
     }
@@ -275,8 +265,6 @@ impl History {
     }
 }
 
-/// Past `cap` items, drops the oldest down to nine tenths of `cap`, so eviction runs once per
-/// many inserts. Returns the new item count.
 fn evict_oldest<T>(
     map: &mut HashMap<String, Vec<T>>,
     count: usize,

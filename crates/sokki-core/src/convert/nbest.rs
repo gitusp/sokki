@@ -5,51 +5,34 @@ use super::Candidate;
 use super::lattice::{INFINITE, Lattice};
 use crate::dict::{PosId, SystemDict};
 
-/// Distinct surfaces gathered per bunsetsu.
 const MAX_CANDIDATES: usize = 50;
-/// Partial paths popped per bunsetsu before giving up on more.
 const MAX_POPS: usize = 5_000;
-// Mozc's CandidateFilter thresholds. A candidate goes when its inner connections cost far more
-// than the best candidate's, or when both its cost and its inner connections do.
+// Mozc's CandidateFilter thresholds.
 const MIN_COST: i32 = 100;
 const COST_OFFSET: i32 = 6907;
 const STRUCTURE_OFFSET: i32 = 3453;
 const MIN_STRUCTURE_OFFSET: i32 = 1151;
 
-/// One bunsetsu `start..end` of a lattice and what surrounds it.
 pub(crate) struct Span {
     pub start: usize,
     pub end: usize,
-    /// Right id of whatever precedes the bunsetsu.
     pub left_rid: PosId,
-    /// Left id of whatever follows it, 0 for EOS.
     pub right_lid: PosId,
-    /// Reject paths with a bunsetsu boundary inside. Off for a span the user sized.
     pub strict: bool,
 }
 
-/// A path being extended leftward from the end of the span.
 struct Partial {
     node: usize,
-    /// The partial path to the right of `node`.
     next: Option<usize>,
-    /// Cost of everything right of `node`, its connection to the next node included.
     cost: i32,
 }
 
-/// A complete path through the bunsetsu.
 struct Found {
-    /// Full path cost, with `boundary.def` penalties for the bunsetsu's ends.
     rank: i32,
-    /// Sum of the connections between the path's words.
     structure: i32,
     candidate: Candidate,
 }
 
-/// Distinct surfaces for one bunsetsu, cheapest first. A forward pass gives each node the exact
-/// cheapest cost from the left context; A* then walks back from the right end with that as the
-/// heuristic, so complete paths come out in cost order. Ranking adds `boundary.def` penalties,
-/// and multi-word paths far worse than the best are dropped, as Mozc's CandidateFilter does.
 pub(crate) fn candidates(lat: &Lattice, dict: &SystemDict, span: &Span) -> Vec<Candidate> {
     let nodes = &lat.nodes;
     let inside = |k: usize| nodes[k].start >= span.start && nodes[k].end <= span.end;
@@ -141,8 +124,6 @@ pub(crate) fn candidates(lat: &Lattice, dict: &SystemDict, span: &Span) -> Vec<C
         .collect()
 }
 
-/// The candidate for the complete path that starts at partial `i`, and the path's structure
-/// cost. The candidate's cost is the word costs before learning plus the structure cost.
 fn complete(lat: &Lattice, dict: &SystemDict, partials: &[Partial], i: usize) -> (Candidate, i32) {
     let nodes = &lat.nodes;
     let first = &nodes[partials[i].node];

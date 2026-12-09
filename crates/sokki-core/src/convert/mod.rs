@@ -17,7 +17,6 @@ use crate::dict::{PosId, SystemDict};
 use crate::kana::chars;
 use lattice::{Input, Lattice, Node, char_starts};
 
-/// `commit` writes the history when at least this long has passed since the last write.
 const SAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,7 +214,6 @@ impl Converter {
         };
         if learning.last_save.elapsed() >= SAVE_INTERVAL {
             learning.last_save = Instant::now();
-            // A failed write is retried at the next interval, and `save_history` reports it.
             let _ = learning.history.save(path);
         }
     }
@@ -282,15 +280,11 @@ impl Converter {
     }
 }
 
-/// Under the okurigana constraint, the only node crossing `okuri` ends the reading and keeps
-/// the okurigana as its surface's ending, and no node starts at or after `okuri`.
 fn keeps_okuri(node: &Node, okuri: usize, len: usize, okurigana: &str) -> bool {
     node.end <= okuri
         || (node.start < okuri && node.end == len && node.surface.ends_with(okurigana))
 }
 
-/// Appends the hiragana and katakana forms of `reading` when no candidate has them. They take
-/// the ids and cost of the best candidate, as the same word written in kana.
 fn add_kana(candidates: &mut Vec<Candidate>, reading: &str, unknown_id: PosId) {
     let template = candidates.first().cloned().unwrap_or(Candidate {
         surface: String::new(),

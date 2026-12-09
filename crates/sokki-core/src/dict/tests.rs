@@ -13,7 +13,6 @@ const CASE: PosId = 2;
 const VERB: PosId = 3;
 const FINAL: PosId = 4;
 
-/// A five-id source whose connection cost for (rid, lid) is `100 * rid + lid + 1`.
 fn source() -> MozcSource {
     let n = NAMES.len();
     let mut connection = format!("{n}\n");

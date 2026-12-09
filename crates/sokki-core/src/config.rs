@@ -123,7 +123,6 @@ fn page_size<'de, D: serde::Deserializer<'de>>(de: D) -> Result<usize, D::Error>
     }
 }
 
-/// Reads a file, treating a missing file as `None`.
 fn read_optional(path: &std::path::Path) -> Result<Option<String>, ConfigError> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
@@ -152,7 +151,6 @@ mod tests {
         assert_eq!(paths.cache_dir, PathBuf::from("/home/u/.cache/sokki"));
     }
 
-    /// Paths whose config directory is a fresh temporary directory holding `files`.
     fn config_dir_with(name: &str, files: &[(&str, &str)]) -> Paths {
         let root = std::env::temp_dir().join(format!("sokki-config-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

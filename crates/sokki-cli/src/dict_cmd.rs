@@ -6,10 +6,8 @@ use std::time::{Duration, Instant};
 use sokki_core::dict::{self, MozcSource, SystemDict};
 use sokki_core::{Converter, History, Left, Paths, Request, Segment};
 
-/// The Mozc commit whose data `sokki dict build` compiles.
 const MOZC_COMMIT: &str = "2b9916deb8204f121a91e6ddad7bf88f0567d706";
 const DICTIONARIES: usize = 10;
-/// (directory under `src/data/`, file) for every file the build reads.
 const FILES: [(&str, &str); 14] = [
     ("dictionary_oss", "id.def"),
     ("dictionary_oss", "connection_single_column.txt"),
@@ -35,7 +33,6 @@ fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
 }
 
-/// `sokki dict build [--mozc <dir>]`
 pub fn dict(args: &[String]) -> Result<(), String> {
     let mozc = match args {
         [build] if build == "build" => None,
@@ -77,7 +74,6 @@ pub fn dict(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Downloads the pinned files into `dir`, skipping those already there, and returns `dir`.
 fn download(dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(io_error(dir))?;
     for (sub, name) in FILES {
@@ -100,7 +96,6 @@ fn download(dir: &Path) -> Result<PathBuf, String> {
     Ok(dir.to_path_buf())
 }
 
-/// Reads the files from `dir`, either flat or laid out as a Mozc checkout (`src/data/...`).
 fn read_source(dir: &Path) -> Result<MozcSource, String> {
     let read = |sub: &str, name: &str| {
         let flat = dir.join(name);
@@ -147,8 +142,6 @@ fn top_surface(segments: &[Segment]) -> String {
         .collect()
 }
 
-/// `sokki convert <reading>`: the best conversion, then each bunsetsu and its candidates.
-/// Uses the learning history without changing it.
 pub fn convert(args: &[String]) -> Result<(), String> {
     let [reading] = args else {
         return Err("usage: sokki convert <reading>".into());
@@ -173,9 +166,6 @@ pub fn convert(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `sokki eval <evaluation.tsv> [--all]`: scores the `OK:` rows of Mozc's evaluation set whose
-/// command is `Conversion Expected`. A row passes when the best candidates of all bunsetsu,
-/// joined, equal the expected text. Conversions start with no left context and no history.
 pub fn eval(args: &[String]) -> Result<(), String> {
     let (tsv, all) = match args {
         [tsv] => (tsv, false),
@@ -198,7 +188,6 @@ pub fn eval(args: &[String]) -> Result<(), String> {
     let dict = open_dict(&paths)?;
     let load = started.elapsed();
     let converter = Converter::new(dict, History::default(), None);
-    // One untimed pass first, so the timed pass measures conversion and not page faults.
     for (input, _) in &rows {
         convert_from_start(&converter, input);
     }
