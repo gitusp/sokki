@@ -181,7 +181,8 @@ pub struct SokkiSession(Mutex<sokki_core::Session>);
 impl SokkiSession {
     #[uniffi::constructor]
     pub fn new(engine: Arc<SokkiEngine>) -> Self {
-        SokkiSession(Mutex::new(sokki_core::Session::new(Arc::clone(&engine.0))))
+        let session = sokki_core::Session::new(Arc::clone(&engine.0), Box::new(|| None));
+        SokkiSession(Mutex::new(session))
     }
 
     /// Feeds one key. A `Char` that is not exactly one Unicode scalar value is not handled.

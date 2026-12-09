@@ -12,5 +12,5 @@ pub use convert::{Candidate, Context, Converter, EOS, History, Left, Request, Ri
 pub use dict::{PosId, SystemDict};
 pub use kana::KanaTable;
 pub use key::{Key, KeyEvent, Modifiers};
-pub use session::{Engine, InputMode, Response, Session};
+pub use session::{Engine, InputMode, Response, Session, SurroundingText, Surroundings};
 pub use view::{CandidateList, PreeditSpan, SpanStyle, View};

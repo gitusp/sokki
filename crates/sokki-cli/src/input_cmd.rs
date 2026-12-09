@@ -1,5 +1,5 @@
 use std::io::{self, Write};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crossterm::event::{
     self, Event, KeyCode, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags,
@@ -9,26 +9,69 @@ use crossterm::style::{Print, PrintStyledContent, Stylize};
 use crossterm::terminal::{self, ClearType};
 use crossterm::{cursor, execute, queue};
 use sokki_core::key::parse_keys;
-use sokki_core::{Engine, InputMode, Key, KeyEvent, Modifiers, Paths, Session, SpanStyle, View};
+use sokki_core::{
+    Engine, InputMode, Key, KeyEvent, Modifiers, Paths, Response, Session, SpanStyle,
+    SurroundingText, Surroundings, View,
+};
 
-use crate::{paths, take_switch};
+use crate::{paths, take_option, take_switch};
 
 fn load_engine(paths: &Paths) -> Result<Engine, String> {
     Engine::load(paths).map_err(|e| e.to_string())
 }
 
+/// The text field that `keys` and `repl` pretend to type into, with the caret between
+/// `before` and `after`. The session reads it when a conversion starts.
+#[derive(Clone, Default)]
+struct Field(Arc<Mutex<Surroundings>>);
+
+impl Field {
+    fn new(before: String, after: String) -> Self {
+        Field(Arc::new(Mutex::new(Surroundings { before, after })))
+    }
+
+    fn text(&self) -> MutexGuard<'_, Surroundings> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Inserts what the session committed at the caret, then what the key itself inserts when
+    /// the session passed it to the application.
+    fn type_into(&self, response: &Response, ev: KeyEvent) {
+        let before = &mut self.text().before;
+        before.push_str(&response.commit);
+        if !response.handled {
+            insert(before, ev);
+        }
+    }
+}
+
+impl SurroundingText for Field {
+    fn read(&self) -> Option<Surroundings> {
+        Some(self.text().clone())
+    }
+}
+
 pub fn keys(mut args: Vec<String>) -> Result<(), String> {
     let paths = paths(&mut args)?;
     let trace = take_switch(&mut args, "--trace");
+    let before = take_option(&mut args, "--before")?.unwrap_or_default();
+    let after = take_option(&mut args, "--after")?.unwrap_or_default();
     let [notation] = &args[..] else {
-        return Err("usage: sokki keys [--trace] [--data-dir <dir>] <notation>".into());
+        return Err(
+            "usage: sokki keys [--trace] [--before <text>] [--after <text>] \
+                    [--data-dir <dir>] <notation>"
+                .into(),
+        );
     };
     let keys = parse_keys(notation).map_err(|e| e.to_string())?;
-    let mut session = Session::new(Arc::new(load_engine(&paths)?));
+    let field = Field::new(before, after);
+    let engine = Arc::new(load_engine(&paths)?);
+    let mut session = Session::new(engine, Box::new(field.clone()));
     let mut committed = String::new();
     for ev in keys {
         let response = session.handle_key(ev);
         committed.push_str(&response.commit);
+        field.type_into(&response, ev);
         if trace {
             let mut line = format!("{:<10} {}", ev.to_string(), describe(&session.view()));
             if !response.commit.is_empty() {
@@ -88,9 +131,10 @@ pub fn repl(mut args: Vec<String>) -> Result<(), String> {
         return Err("usage: sokki repl [--data-dir <dir>]".into());
     }
     let engine = Arc::new(load_engine(&paths)?);
-    let mut session = Session::new(Arc::clone(&engine));
-    let text = with_raw_terminal(|out| run(&mut session, out)).map_err(|e| e.to_string())?;
-    println!("{text}");
+    let field = Field::default();
+    let mut session = Session::new(Arc::clone(&engine), Box::new(field.clone()));
+    with_raw_terminal(|out| run(&mut session, &field, out)).map_err(|e| e.to_string())?;
+    println!("{}", field.text().before);
     engine
         .converter
         .save_history()
@@ -117,10 +161,11 @@ fn with_raw_terminal<T>(f: impl FnOnce(&mut io::Stdout) -> io::Result<T>) -> io:
     result
 }
 
-fn run(session: &mut Session, out: &mut impl Write) -> io::Result<String> {
-    let mut text = String::new();
+/// Types into `field` until Ctrl+C or Ctrl+D. The caret stays at the end of the text.
+fn run(session: &mut Session, field: &Field, out: &mut impl Write) -> io::Result<()> {
     let mut last = String::new();
     loop {
+        let text = field.text().before.clone();
         draw(out, &text, &session.view(), &last)?;
         let Event::Key(key) = event::read()? else {
             continue;
@@ -131,17 +176,16 @@ fn run(session: &mut Session, out: &mut impl Write) -> io::Result<String> {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('c' | 'd'))
         {
-            text.push_str(&session.flush().commit);
-            return Ok(text);
+            field.text().before.push_str(&session.flush().commit);
+            return Ok(());
         }
         let Some(ev) = to_key_event(key) else {
             continue;
         };
         let response = session.handle_key(ev);
-        text.push_str(&response.commit);
+        field.type_into(&response, ev);
         last = ev.to_string();
         if !response.handled {
-            insert(&mut text, ev);
             last.push_str(" (passed to the text field)");
         }
     }
