@@ -14,6 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::dict::{PosId, SystemDict};
+use crate::kana::chars;
 use lattice::{Input, Lattice, Node, char_starts};
 
 /// `commit` writes the history when at least this long has passed since the last write.
@@ -234,7 +235,7 @@ impl Converter {
             ctx.rid = 0;
             return;
         }
-        let reading = to_hiragana(text);
+        let reading = chars::kata_to_hira(text);
         let text_at = char_starts(text);
         let input = Input {
             reading: &reading,
@@ -297,7 +298,7 @@ fn add_kana(candidates: &mut Vec<Candidate>, reading: &str, unknown_id: PosId) {
         rid: unknown_id,
         cost: 0,
     });
-    for surface in [reading.to_string(), to_katakana(reading)] {
+    for surface in [reading.to_string(), chars::hira_to_kata(reading)] {
         if candidates.iter().all(|c| c.surface != surface) {
             candidates.push(Candidate {
                 surface,
@@ -309,22 +310,4 @@ fn add_kana(candidates: &mut Vec<Candidate>, reading: &str, unknown_id: PosId) {
 
 fn is_kana(c: char) -> bool {
     matches!(c, '\u{3041}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}')
-}
-
-fn to_katakana(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\u{3041}'..='\u{3096}' | 'ゝ' | 'ゞ' => char::from_u32(c as u32 + 0x60).unwrap(),
-            c => c,
-        })
-        .collect()
-}
-
-fn to_hiragana(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\u{30A1}'..='\u{30F6}' | 'ヽ' | 'ヾ' => char::from_u32(c as u32 - 0x60).unwrap(),
-            c => c,
-        })
-        .collect()
 }

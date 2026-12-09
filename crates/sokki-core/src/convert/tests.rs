@@ -107,7 +107,10 @@ fn every_segment_offers_its_hiragana_and_katakana() {
             .collect();
         let list = surfaces(&segment);
         assert!(list.contains(&kana.as_str()), "{list:?}");
-        assert!(list.contains(&to_katakana(&kana).as_str()), "{list:?}");
+        assert!(
+            list.contains(&crate::kana::chars::hira_to_kata(&kana).as_str()),
+            "{list:?}"
+        );
     }
 }
 
