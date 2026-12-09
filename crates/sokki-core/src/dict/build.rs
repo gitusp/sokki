@@ -72,8 +72,18 @@ pub fn build(src: &MozcSource, out: &mut impl Write) -> Result<BuildStats, DictE
         readings += 1;
     }
     let index = index.into_inner().map_err(std::io::Error::other)?;
+    let (surface_index, surface_entries) = surface_index(&words)?;
 
-    let sections: [&[u8]; SECTIONS] = [&index, &entries, &surfaces, &matrix, &boundary, &penalties];
+    let sections: [&[u8]; SECTIONS] = [
+        &index,
+        &entries,
+        &surfaces,
+        &matrix,
+        &boundary,
+        &penalties,
+        &surface_index,
+        &surface_entries,
+    ];
     let mut header = Vec::with_capacity(HEADER_LEN);
     header.extend_from_slice(MAGIC);
     header.extend_from_slice(&VERSION.to_le_bytes());
@@ -96,6 +106,37 @@ pub fn build(src: &MozcSource, out: &mut impl Write) -> Result<BuildStats, DictE
         readings,
         pos_ids: names.len(),
     })
+}
+
+/// The surface fst and the entry numbers it points into. `words[k]` is entry `k`. Each surface
+/// keeps the cheapest entry for each (lid, rid), cheapest first.
+fn surface_index(words: &[Word]) -> Result<(Vec<u8>, Vec<u8>), DictError> {
+    let mut order: Vec<u32> = (0..words.len() as u32).collect();
+    order.sort_unstable_by_key(|&k| {
+        let w = &words[k as usize];
+        (w.surface, w.cost, w.lid, w.rid, k)
+    });
+    let mut index = fst::MapBuilder::memory();
+    let mut numbers = Vec::new();
+    for group in order.chunk_by(|&a, &b| words[a as usize].surface == words[b as usize].surface) {
+        let surface = words[group[0] as usize].surface;
+        let first = (numbers.len() / 4) as u64;
+        let mut kept: Vec<(PosId, PosId)> = Vec::new();
+        for &k in group {
+            let w = &words[k as usize];
+            if !kept.contains(&(w.lid, w.rid)) {
+                kept.push((w.lid, w.rid));
+                numbers.extend_from_slice(&k.to_le_bytes());
+            }
+        }
+        let count = u16::try_from(kept.len()).map_err(|_| {
+            source_error("dictionaries", 0, format!("too many entries for {surface}"))
+        })?;
+        index
+            .insert(surface, first << 16 | u64::from(count))
+            .map_err(std::io::Error::other)?;
+    }
+    Ok((index.into_inner().map_err(std::io::Error::other)?, numbers))
 }
 
 fn parse_id_def(text: &str) -> Result<Vec<&str>, DictError> {

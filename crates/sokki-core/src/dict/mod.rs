@@ -22,9 +22,12 @@ pub type PosId = u16;
 // matrix:    i16 connection costs, rid-major
 // boundary:  one bit per (rid, lid), rid-major, set when segmenter.def puts a boundary there
 // penalties: (prefix u16, suffix u16) per POS id, from boundary.def
+// surface index: fst::Map from surface to (first << 16 | count) into the surface entries
+// surface entries: u32 entry numbers, the cheapest entry for each (surface, lid, rid),
+//                  sorted by surface, then cost
 const MAGIC: &[u8; 8] = b"SOKKIDIC";
-const VERSION: u32 = 1;
-const SECTIONS: usize = 6;
+const VERSION: u32 = 2;
+const SECTIONS: usize = 8;
 const HEADER_LEN: usize = 24 + SECTIONS * 16;
 const ENTRY_LEN: usize = 12;
 
@@ -36,15 +39,20 @@ enum Section {
     Matrix,
     Boundary,
     Penalties,
+    SurfaceIndex,
+    SurfaceEntries,
 }
 
 /// The compiled system dictionary (`system.dict`), memory-mapped.
 ///
 /// One file holds the reading index, entries, surfaces, the connection matrix, the bunsetsu
-/// boundary table, and the prefix and suffix penalties, all derived from Mozc's OSS data.
+/// boundary table, the prefix and suffix penalties, and the surface index, all derived from
+/// Mozc's OSS data.
 pub struct SystemDict {
     bytes: Arc<Bytes>,
     index: fst::raw::Fst<SectionBytes>,
+    surface_index: fst::raw::Fst<SectionBytes>,
+    surface_entries: Range<usize>,
     entries: Range<usize>,
     surfaces: Range<usize>,
     matrix: Range<usize>,
@@ -66,14 +74,26 @@ pub struct Entry<'a> {
 pub enum DictError {
     #[error("{0}")]
     Io(#[from] std::io::Error),
-    #[error("not a sokki dictionary, or built by an incompatible version")]
+    #[error("not a sokki dictionary")]
     BadFormat,
+    #[error("built for dictionary format {found}, but this sokki reads format {VERSION}")]
+    Version { found: u32 },
     #[error("{file} line {line}: {reason}")]
     Source {
         file: String,
         line: usize,
         reason: String,
     },
+}
+
+impl DictError {
+    /// The sentence that tells the user how to get a dictionary that opens.
+    pub fn remedy(&self) -> &'static str {
+        match self {
+            DictError::Version { .. } => "Rebuild it with `sokki dict build`.",
+            _ => "Run `sokki dict build` first.",
+        }
+    }
 }
 
 /// Mozc `src/data/dictionary_oss` and `src/data/rules` files, as text.
@@ -130,6 +150,30 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
+/// Calls `f(end, range)` for every key of `fst` that is a prefix of `text`, where `end` is the
+/// key's byte length and `range` is the run its value `first << 16 | count` packs.
+fn for_each_key_prefix(
+    fst: &fst::raw::Fst<SectionBytes>,
+    text: &str,
+    mut f: impl FnMut(usize, Range<usize>),
+) {
+    let mut node = fst.root();
+    let mut out = fst::raw::Output::zero();
+    for (i, &byte) in text.as_bytes().iter().enumerate() {
+        let Some(t) = node.find_input(byte) else {
+            return;
+        };
+        let t = node.transition(t);
+        out = out.cat(t.out);
+        node = fst.node(t.addr);
+        if node.is_final() {
+            let packed = out.cat(node.final_output()).value();
+            let first = (packed >> 16) as usize;
+            f(i + 1, first..first + (packed & 0xffff) as usize);
+        }
+    }
+}
+
 impl SystemDict {
     pub fn open(path: &Path) -> Result<Self, DictError> {
         let file = std::fs::File::open(path)?;
@@ -145,8 +189,13 @@ impl SystemDict {
 
     fn parse(bytes: Bytes) -> Result<Self, DictError> {
         let b = bytes.as_ref();
-        if b.len() < HEADER_LEN || &b[..8] != MAGIC || u32_at(b, 8) != VERSION {
+        if b.len() < 12 || &b[..8] != MAGIC {
             return Err(DictError::BadFormat);
+        }
+        match u32_at(b, 8) {
+            VERSION if b.len() >= HEADER_LEN => {}
+            VERSION => return Err(DictError::BadFormat),
+            found => return Err(DictError::Version { found }),
         }
         let pos_count = u32_at(b, 12) as usize;
         let unknown_id = u32_at(b, 16) as usize;
@@ -165,6 +214,8 @@ impl SystemDict {
         let matrix = section(Section::Matrix)?;
         let boundary = section(Section::Boundary)?;
         let penalties = section(Section::Penalties)?;
+        let surface_index = section(Section::SurfaceIndex)?;
+        let surface_entries = section(Section::SurfaceEntries)?;
         let cells = pos_count * pos_count;
         if pos_count == 0
             || pos_count > usize::from(PosId::MAX)
@@ -173,18 +224,25 @@ impl SystemDict {
             || matrix.len() != cells * 2
             || boundary.len() != cells.div_ceil(8)
             || penalties.len() != pos_count * 4
+            || surface_entries.len() % 4 != 0
         {
             return Err(DictError::BadFormat);
         }
         let bytes = Arc::new(bytes);
-        let index = fst::raw::Fst::new(SectionBytes {
-            bytes: bytes.clone(),
-            range: index,
-        })
-        .map_err(|_| DictError::BadFormat)?;
+        let fst = |range: Range<usize>| {
+            fst::raw::Fst::new(SectionBytes {
+                bytes: bytes.clone(),
+                range,
+            })
+            .map_err(|_| DictError::BadFormat)
+        };
+        let index = fst(index)?;
+        let surface_index = fst(surface_index)?;
         Ok(SystemDict {
             bytes,
             index,
+            surface_index,
+            surface_entries,
             entries,
             surfaces,
             matrix,
@@ -202,52 +260,39 @@ impl SystemDict {
     /// Calls `f(end, entry)` for every entry whose reading is a prefix of `text`, where `end`
     /// is the byte length of that reading.
     pub fn for_each_prefix<'a>(&'a self, text: &str, mut f: impl FnMut(usize, Entry<'a>)) {
-        let fst = &self.index;
-        let mut node = fst.root();
-        let mut out = fst::raw::Output::zero();
-        for (i, &byte) in text.as_bytes().iter().enumerate() {
-            let Some(t) = node.find_input(byte) else {
-                return;
-            };
-            let t = node.transition(t);
-            out = out.cat(t.out);
-            node = fst.node(t.addr);
-            if node.is_final() {
-                let packed = out.cat(node.final_output()).value();
-                self.for_each_entry(packed, |e| f(i + 1, e));
-            }
-        }
+        for_each_key_prefix(&self.index, text, |end, run| {
+            run.filter_map(|k| self.entry(k)).for_each(|e| f(end, e));
+        });
     }
 
-    fn for_each_entry<'a>(&'a self, packed: u64, mut f: impl FnMut(Entry<'a>)) {
+    /// Calls `f(end, entry)` for every entry whose surface is a prefix of `text`, where `end`
+    /// is the byte length of that surface. Of the entries that share a surface, a left id, and
+    /// a right id, only the cheapest is visited.
+    pub fn for_each_surface_prefix<'a>(&'a self, text: &str, mut f: impl FnMut(usize, Entry<'a>)) {
+        let numbers = &self.data()[self.surface_entries.clone()];
+        for_each_key_prefix(&self.surface_index, text, |end, run| {
+            run.filter_map(|i| numbers.get(i * 4..i * 4 + 4))
+                .filter_map(|n| self.entry(u32_at(n, 0) as usize))
+                .for_each(|e| f(end, e));
+        });
+    }
+
+    fn entry(&self, k: usize) -> Option<Entry<'_>> {
         let data = self.data();
-        let entries = &data[self.entries.clone()];
-        let surfaces = &data[self.surfaces.clone()];
-        let first = (packed >> 16) as usize;
-        let count = (packed & 0xffff) as usize;
-        for k in first..first + count {
-            let Some(rec) = entries.get(k * ENTRY_LEN..(k + 1) * ENTRY_LEN) else {
-                return;
-            };
-            let len = u16_at(rec, 6) as usize;
-            let off = u32_at(rec, 8) as usize;
-            let Some(surface) = surfaces
-                .get(off..off + len)
-                .and_then(|s| std::str::from_utf8(s).ok())
-            else {
-                continue;
-            };
-            let (lid, rid) = (u16_at(rec, 0), u16_at(rec, 2));
-            if usize::from(lid) >= self.pos_count || usize::from(rid) >= self.pos_count {
-                continue;
-            }
-            f(Entry {
-                lid,
-                rid,
-                cost: u16_at(rec, 4) as i16,
-                surface,
-            });
+        let rec = data[self.entries.clone()].get(k * ENTRY_LEN..(k + 1) * ENTRY_LEN)?;
+        let len = u16_at(rec, 6) as usize;
+        let off = u32_at(rec, 8) as usize;
+        let surface = data[self.surfaces.clone()].get(off..off + len)?;
+        let (lid, rid) = (u16_at(rec, 0), u16_at(rec, 2));
+        if usize::from(lid) >= self.pos_count || usize::from(rid) >= self.pos_count {
+            return None;
         }
+        Some(Entry {
+            lid,
+            rid,
+            cost: u16_at(rec, 4) as i16,
+            surface: std::str::from_utf8(surface).ok()?,
+        })
     }
 
     fn id(&self, id: PosId) -> usize {

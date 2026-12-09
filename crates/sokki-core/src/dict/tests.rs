@@ -96,6 +96,25 @@ fn prefix_search_finds_every_reading_that_starts_the_text_cheapest_first() {
 }
 
 #[test]
+fn surface_search_finds_the_cheapest_entry_per_pos_whatever_its_reading() {
+    let mut src = source();
+    src.dictionaries
+        .push("さね\t1\t1\t3500\t核\nかく\t2\t2\t7000\t核\nかくい\t1\t1\t9000\t核\n".into());
+    let dict = SystemDict::from_bytes(compile(&src).0).unwrap();
+    let mut found = Vec::new();
+    dict.for_each_surface_prefix("核を書く", |end, e| {
+        found.push((end, e.surface, e.lid, e.rid, e.cost))
+    });
+    assert_eq!(
+        found,
+        [(3, "核", NOUN, NOUN, 3500), (3, "核", CASE, CASE, 7000)]
+    );
+    let mut verbs = Vec::new();
+    dict.for_each_surface_prefix("書くか", |end, e| verbs.push((end, e.surface)));
+    assert_eq!(verbs, [(6, "書く")]);
+}
+
+#[test]
 fn spelling_corrections_are_left_out() {
     let dict = SystemDict::from_bytes(compile(&source()).0).unwrap();
     assert!(
@@ -163,6 +182,17 @@ fn other_bytes_are_not_a_dictionary() {
         SystemDict::from_bytes(bytes[..bytes.len() / 2].to_vec()),
         Err(DictError::BadFormat)
     ));
+}
+
+#[test]
+fn a_dictionary_of_another_format_asks_for_a_rebuild() {
+    let (mut bytes, _) = compile(&source());
+    bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+    let err = SystemDict::from_bytes(bytes)
+        .err()
+        .expect("format 1 does not open");
+    assert!(matches!(err, DictError::Version { found: 1 }), "{err:?}");
+    assert_eq!(err.remedy(), "Rebuild it with `sokki dict build`.");
 }
 
 #[test]

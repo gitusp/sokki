@@ -204,6 +204,9 @@ prev_candidate = ["S-space", "up", "x", "C-p"]
 - 連接コスト行列。`connection_single_column.txt` の `i` 番目の値は `rid = i / N`、`lid = i % N` の要素
 - 文節境界のビット表。`segmenter.def` の規則を `id.def` の品詞名に当てて、全 `(rid, lid)` について前もって計算する。規則は上から最初に一致したものが勝ち、どれにも一致しなければ境界、`rid == 0` か `lid == 0` も境界。パターンの `*` は `[^,]+` で、品詞名の先頭から照合する (Mozc の `gen_segmenter_code.py` と同じ)
 - `boundary.def` の PREFIX、SUFFIX ペナルティ (Mozc の `gen_boundary_data.py` と同じ照合)
+- 表記から項目への `fst::Map`。前後の文脈の解析に使う。表記、左 ID、右 ID が同じ項目は、いちばん安いものだけを残す
+
+ヘッダーには形式の版があります。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。
 
 ### ラティスとビタビ
 

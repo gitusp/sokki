@@ -36,7 +36,7 @@ pub struct Engine {
 pub enum EngineError {
     #[error(transparent)]
     Config(#[from] ConfigError),
-    #[error("{path}: {source}. Run `sokki dict build` first.")]
+    #[error("{path}: {source}. {}", .source.remedy())]
     Dict {
         path: PathBuf,
         source: crate::dict::DictError,

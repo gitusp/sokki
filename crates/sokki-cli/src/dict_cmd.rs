@@ -121,8 +121,7 @@ fn read_source(dir: &Path) -> Result<MozcSource, String> {
 
 fn open_dict(paths: &Paths) -> Result<SystemDict, String> {
     let path = paths.system_dict();
-    SystemDict::open(&path)
-        .map_err(|e| format!("{}: {e}. Run `sokki dict build` first.", path.display()))
+    SystemDict::open(&path).map_err(|e| format!("{}: {e}. {}", path.display(), e.remedy()))
 }
 
 fn convert_from_start(converter: &Converter, reading: &str) -> Vec<Segment> {
