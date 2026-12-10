@@ -35,7 +35,7 @@ fn mini_dict() -> Vec<u8> {
         .chunks_exact(2)
         .map(|c| i16::from_le_bytes([c[0], c[1]]).to_string() + "\n")
         .collect();
-    let source = sokki_core::dict::MozcSource {
+    let source = sokki_core::dict::Source {
         id_def: include_str!("../../sokki-core/testdata/mini/id.def").into(),
         connection_single_column: connection,
         dictionaries: vec![include_str!("../../sokki-core/testdata/mini/dictionary.txt").into()],

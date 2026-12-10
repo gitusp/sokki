@@ -3,7 +3,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use sokki_core::dict::{self, MozcSource, SystemDict};
+use sokki_core::dict::{self, Source, SystemDict};
 use sokki_core::{Context, Converter, History, Paths, Request, Segment};
 
 use crate::{paths, take_option, take_switch};
@@ -103,7 +103,7 @@ fn download(dir: &Path) -> Result<PathBuf, String> {
     Ok(dir.to_path_buf())
 }
 
-fn read_source(dir: &Path) -> Result<MozcSource, String> {
+fn read_source(dir: &Path) -> Result<Source, String> {
     let read = |sub: &str, name: &str| {
         let flat = dir.join(name);
         let path = if flat.exists() {
@@ -117,7 +117,7 @@ fn read_source(dir: &Path) -> Result<MozcSource, String> {
     for k in 0..DICTIONARIES {
         dictionaries.push(read("dictionary_oss", &format!("dictionary{k:02}.txt"))?);
     }
-    Ok(MozcSource {
+    Ok(Source {
         id_def: read("dictionary_oss", "id.def")?,
         connection_single_column: read("dictionary_oss", "connection_single_column.txt")?,
         dictionaries,

@@ -4,7 +4,7 @@ use std::io::Write;
 use regex::Regex;
 
 use super::{
-    BuildStats, DictError, ENTRY_LEN, HEADER_LEN, MAGIC, MozcSource, PosId, SECTIONS, VERSION,
+    BuildStats, DictError, ENTRY_LEN, HEADER_LEN, MAGIC, PosId, SECTIONS, Source, VERSION,
 };
 
 const UNKNOWN_POS: &str = "名詞,一般,*,*,*,*,*";
@@ -26,7 +26,7 @@ fn source_error(file: &str, line: usize, reason: impl Into<String>) -> DictError
 }
 
 /// Compiles Mozc sources into the `system.dict` byte format.
-pub fn build(src: &MozcSource, out: &mut impl Write) -> Result<BuildStats, DictError> {
+pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError> {
     let names = parse_id_def(&src.id_def)?;
     let unknown_id = names
         .iter()

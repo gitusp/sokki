@@ -96,8 +96,9 @@ impl DictError {
     }
 }
 
-/// Mozc `src/data/dictionary_oss` and `src/data/rules` files, as text.
-pub struct MozcSource {
+/// The files `system.dict` is compiled from, as text: Mozc's `src/data/dictionary_oss` and
+/// `src/data/rules` files.
+pub struct Source {
     pub id_def: String,
     pub connection_single_column: String,
     pub dictionaries: Vec<String>,

@@ -13,7 +13,7 @@ const CASE: PosId = 2;
 const VERB: PosId = 3;
 const FINAL: PosId = 4;
 
-fn source() -> MozcSource {
+fn source() -> Source {
     let n = NAMES.len();
     let mut connection = format!("{n}\n");
     for rid in 0..n {
@@ -21,7 +21,7 @@ fn source() -> MozcSource {
             connection += &format!("{}\n", 100 * rid + lid + 1);
         }
     }
-    MozcSource {
+    Source {
         id_def: NAMES
             .iter()
             .enumerate()
@@ -46,7 +46,7 @@ fn source() -> MozcSource {
     }
 }
 
-fn compile(src: &MozcSource) -> (Vec<u8>, BuildStats) {
+fn compile(src: &Source) -> (Vec<u8>, BuildStats) {
     let mut bytes = Vec::new();
     let stats = build(src, &mut bytes).unwrap();
     (bytes, stats)
