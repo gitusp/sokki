@@ -230,6 +230,31 @@ fn okurigana_no_word_can_keep_is_dropped() {
 }
 
 #[test]
+fn okurigana_drops_the_reading_in_kana_when_a_word_keeps_the_okurigana() {
+    let conv = mini_converter();
+    assert_eq!(top(&conv, START, "いい", None), "いい");
+    let segments = conv.convert(&Request {
+        okuri: Some(1),
+        ..request("いい", START)
+    });
+    let list = surfaces(&segments[0]);
+    assert_eq!(list[0], "良い");
+    assert!(
+        !list.contains(&"いい") && !list.contains(&"イイ"),
+        "{list:?}"
+    );
+
+    let segments = conv.convert(&Request {
+        okuri: Some(1),
+        ..request("うに", START)
+    });
+    assert_eq!(
+        segments.iter().map(surfaces).collect::<Vec<_>>(),
+        [["うに"]]
+    );
+}
+
+#[test]
 fn choosing_a_lower_candidate_puts_it_first_next_time() {
     let conv = mini_converter();
     assert_eq!(top(&conv, START, "かんじ", None), "感じ");

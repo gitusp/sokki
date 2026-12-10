@@ -574,6 +574,7 @@ mod converting {
             ("Kanji<space>", "<f6>", "かんじ"),
             ("Kanji<space>", "<f7>", "カンジ"),
             ("KaKu", "<f7>", "カク"),
+            ("II", "<f6>", "いい"),
         ];
         for (convert, key, kana) in cases {
             let mut s = session();
