@@ -322,11 +322,20 @@ impl<'a> Step<'a> {
         let labels = &self.engine.config.candidate_labels;
         let page_size = labels.page_size();
         let label = plain_char(ev).and_then(|c| labels.chars().position(|label| label == c));
-        if let (true, Some(index)) = (v.window, label) {
-            v.pick(index, page_size);
-            return State::Converting(v);
-        }
-        match self.action(keymap::Context::Converting, ev) {
+        let action = match label {
+            Some(index) if v.window => {
+                if !v.try_pick(index, page_size) {
+                    return State::Converting(v);
+                }
+                if v.focus + 1 < v.segments.len() {
+                    Some(Action::FocusNext)
+                } else {
+                    Some(Action::Commit)
+                }
+            }
+            _ => self.action(keymap::Context::Converting, ev),
+        };
+        match action {
             Some(Action::NextCandidate) => v.step(1),
             Some(Action::PrevCandidate) => v.step(-1),
             Some(Action::FocusPrev) => v.move_focus(-1),
@@ -664,13 +673,14 @@ impl Converting {
         self.window = false;
     }
 
-    fn pick(&mut self, index: usize, page_size: usize) {
+    fn try_pick(&mut self, index: usize, page_size: usize) -> bool {
         let seg = self.focused();
         let chosen = seg.selected / page_size * page_size + index;
-        if chosen < seg.segment.candidates.len() {
+        let found = chosen < seg.segment.candidates.len();
+        if found {
             seg.selected = chosen;
-            self.window = false;
         }
+        found
     }
 
     fn turn_page(&mut self, delta: isize, page_size: usize) {
