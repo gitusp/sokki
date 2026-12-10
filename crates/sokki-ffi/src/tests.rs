@@ -41,6 +41,7 @@ fn mini_dict() -> Vec<u8> {
         dictionaries: vec![include_str!("../../sokki-core/testdata/mini/dictionary.txt").into()],
         segmenter_def: include_str!("../../sokki-core/testdata/mini/segmenter.def").into(),
         boundary_def: include_str!("../../sokki-core/testdata/mini/boundary.def").into(),
+        skk_jisyo: include_str!("../../sokki-core/testdata/mini/SKK-JISYO.json").into(),
     };
     let mut bytes = Vec::new();
     sokki_core::dict::build(&source, &mut bytes).unwrap();

@@ -19,6 +19,7 @@ pub(crate) fn mini_source() -> Source {
         dictionaries: vec![include_str!("../../testdata/mini/dictionary.txt").into()],
         segmenter_def: include_str!("../../testdata/mini/segmenter.def").into(),
         boundary_def: include_str!("../../testdata/mini/boundary.def").into(),
+        skk_jisyo: include_str!("../../testdata/mini/SKK-JISYO.json").into(),
     }
 }
 

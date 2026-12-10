@@ -1,13 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 
 use regex::Regex;
 
 use super::{
-    BuildStats, DictError, ENTRY_LEN, HEADER_LEN, MAGIC, PosId, SECTIONS, Source, VERSION,
+    ABBREV_LEN, BuildStats, DictError, ENTRY_LEN, HEADER_LEN, MAGIC, PosId, SECTIONS, Source,
+    VERSION,
 };
 
 const UNKNOWN_POS: &str = "名詞,一般,*,*,*,*,*";
+const SKK_JISYO: &str = "SKK-JISYO.L.json";
 
 struct Word<'s> {
     reading: &'s str,
@@ -15,6 +17,22 @@ struct Word<'s> {
     rid: PosId,
     cost: i16,
     surface: &'s str,
+}
+
+#[derive(Default)]
+struct Surfaces<'s> {
+    bytes: Vec<u8>,
+    at: HashMap<&'s str, u32>,
+}
+
+impl<'s> Surfaces<'s> {
+    fn intern(&mut self, surface: &'s str) -> u32 {
+        *self.at.entry(surface).or_insert_with(|| {
+            let off = self.bytes.len() as u32;
+            self.bytes.extend_from_slice(surface.as_bytes());
+            off
+        })
+    }
 }
 
 fn source_error(file: &str, line: usize, reason: impl Into<String>) -> DictError {
@@ -25,7 +43,7 @@ fn source_error(file: &str, line: usize, reason: impl Into<String>) -> DictError
     }
 }
 
-/// Compiles Mozc sources into the `system.dict` byte format.
+/// Compiles Mozc's sources and SKK-JISYO.L into the `system.dict` byte format.
 pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError> {
     let names = parse_id_def(&src.id_def)?;
     let unknown_id = names
@@ -35,6 +53,7 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
     let matrix = parse_matrix(&src.connection_single_column, names.len())?;
     let boundary = boundary_table(&src.segmenter_def, &names)?;
     let penalties = penalty_table(&src.boundary_def, &names)?;
+    let abbrevs = parse_abbrevs(&src.skk_jisyo)?;
 
     let mut words = parse_dictionaries(&src.dictionaries, names.len())?;
     words.sort_unstable_by(|a, b| {
@@ -44,8 +63,7 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
 
     let mut index = fst::MapBuilder::memory();
     let mut entries = Vec::with_capacity(words.len() * ENTRY_LEN);
-    let mut surfaces = Vec::new();
-    let mut surface_at: HashMap<&str, u32> = HashMap::new();
+    let mut surfaces = Surfaces::default();
     let mut readings = 0;
     for group in words.chunk_by(|a, b| a.reading == b.reading) {
         let reading = group[0].reading;
@@ -58,11 +76,7 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
             .map_err(std::io::Error::other)?;
         for w in group {
             let len = u16::try_from(w.surface.len()).map_err(|_| too_many())?;
-            let off = *surface_at.entry(w.surface).or_insert_with(|| {
-                let off = surfaces.len() as u32;
-                surfaces.extend_from_slice(w.surface.as_bytes());
-                off
-            });
+            let off = surfaces.intern(w.surface);
             entries.extend_from_slice(&w.lid.to_le_bytes());
             entries.extend_from_slice(&w.rid.to_le_bytes());
             entries.extend_from_slice(&w.cost.to_le_bytes());
@@ -73,16 +87,19 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
     }
     let index = index.into_inner().map_err(std::io::Error::other)?;
     let (surface_index, surface_entries) = surface_index(&words)?;
+    let (abbrev_index, abbrev_entries) = abbrev_index(&abbrevs, &mut surfaces)?;
 
     let sections: [&[u8]; SECTIONS] = [
         &index,
         &entries,
-        &surfaces,
+        &surfaces.bytes,
         &matrix,
         &boundary,
         &penalties,
         &surface_index,
         &surface_entries,
+        &abbrev_index,
+        &abbrev_entries,
     ];
     let mut header = Vec::with_capacity(HEADER_LEN);
     header.extend_from_slice(MAGIC);
@@ -105,6 +122,7 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
         entries: words.len(),
         readings,
         pos_ids: names.len(),
+        abbrev_keys: abbrevs.len(),
     })
 }
 
@@ -137,6 +155,47 @@ fn surface_index(words: &[Word]) -> Result<(Vec<u8>, Vec<u8>), DictError> {
             .map_err(std::io::Error::other)?;
     }
     Ok((index.into_inner().map_err(std::io::Error::other)?, numbers))
+}
+
+fn abbrev_index<'s>(
+    abbrevs: &'s [(String, Vec<String>)],
+    surfaces: &mut Surfaces<'s>,
+) -> Result<(Vec<u8>, Vec<u8>), DictError> {
+    let mut index = fst::MapBuilder::memory();
+    let mut records = Vec::new();
+    for (key, candidates) in abbrevs {
+        let first = (records.len() / ABBREV_LEN) as u64;
+        let count = u16::try_from(candidates.len())
+            .map_err(|_| source_error(SKK_JISYO, 0, format!("too many candidates for {key}")))?;
+        for candidate in candidates {
+            records.extend_from_slice(&surfaces.intern(candidate).to_le_bytes());
+            records.extend_from_slice(&(candidate.len() as u32).to_le_bytes());
+        }
+        index
+            .insert(key, first << 16 | u64::from(count))
+            .map_err(std::io::Error::other)?;
+    }
+    Ok((index.into_inner().map_err(std::io::Error::other)?, records))
+}
+
+fn parse_abbrevs(text: &str) -> Result<Vec<(String, Vec<String>)>, DictError> {
+    #[derive(serde::Deserialize)]
+    struct Jisyo {
+        okuri_nasi: BTreeMap<String, Vec<String>>,
+    }
+    let jisyo: Jisyo =
+        serde_json::from_str(text).map_err(|e| source_error(SKK_JISYO, e.line(), e.to_string()))?;
+    let abbrev_key =
+        |key: &str| !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic() && b != b'#');
+    Ok(jisyo
+        .okuri_nasi
+        .into_iter()
+        .filter(|(key, _)| abbrev_key(key))
+        .filter_map(|(key, mut candidates)| {
+            candidates.retain(|c| !c.is_empty() && !c.starts_with('('));
+            (!candidates.is_empty()).then_some((key, candidates))
+        })
+        .collect())
 }
 
 fn parse_id_def(text: &str) -> Result<Vec<&str>, DictError> {

@@ -943,6 +943,7 @@ dependencies = [
  "memmap2",
  "regex",
  "serde",
+ "serde_json",
  "thiserror",
  "toml 0.8.23",
 ]

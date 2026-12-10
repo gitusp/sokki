@@ -1,0 +1,16 @@
+{
+  "description": "Hand-written entries for sokki's tests, in the JSON form of skk-dev/dict",
+  "okuri_ari": {
+    "かk": ["書"]
+  },
+  "okuri_nasi": {
+    "#f": ["#1階"],
+    "Windows": ["ウィンドウズ"],
+    "import": ["インポート"],
+    "interface": ["インターフェース", "インタフェース", "界面"],
+    "io": ["(concat \"I\\057O\")", "入出力"],
+    "lisp": ["(skk-version)"],
+    "windows": ["ウインドウズ", "ウィンドウズ", "windows"],
+    "あい": ["愛"]
+  }
+}

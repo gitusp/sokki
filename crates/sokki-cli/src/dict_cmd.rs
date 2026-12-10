@@ -9,6 +9,8 @@ use sokki_core::{Context, Converter, History, Paths, Request, Segment};
 use crate::{paths, take_option, take_switch};
 
 const MOZC_COMMIT: &str = "2b9916deb8204f121a91e6ddad7bf88f0567d706";
+const SKK_DICT_COMMIT: &str = "0a164e6b990c5eb5b59eb7d8789f08865dc2f644";
+const SKK_JISYO: &str = "SKK-JISYO.L.json";
 const DICTIONARIES: usize = 10;
 const FILES: [(&str, &str); 14] = [
     ("dictionary_oss", "id.def"),
@@ -51,9 +53,16 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
         Some(dir) => PathBuf::from(dir),
         None => download(&paths.cache_dir.join(format!("mozc-{MOZC_COMMIT}")))?,
     };
+    let skk = fetch(
+        &format!(
+            "https://raw.githubusercontent.com/skk-dev/dict/{SKK_DICT_COMMIT}/json/{SKK_JISYO}"
+        ),
+        &paths.cache_dir.join(format!("skk-dict-{SKK_DICT_COMMIT}")),
+        SKK_JISYO,
+    )?;
 
     let started = Instant::now();
-    let src = read_source(&dir)?;
+    let src = read_source(&dir, &skk)?;
     let out = paths.system_dict();
     std::fs::create_dir_all(&paths.data_dir).map_err(io_error(&paths.data_dir))?;
     let tmp = out.with_extension("dict.tmp");
@@ -70,11 +79,12 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
     })?;
     let size = std::fs::metadata(&out).map_err(io_error(&out))?.len();
     println!(
-        "wrote {}: {} entries, {} readings, {} POS ids, {:.1} MB, in {:.2} s",
+        "wrote {}: {} entries, {} readings, {} POS ids, {} abbrev keys, {:.1} MB, in {:.2} s",
         out.display(),
         stats.entries,
         stats.readings,
         stats.pos_ids,
+        stats.abbrev_keys,
         size as f64 / 1e6,
         started.elapsed().as_secs_f64(),
     );
@@ -82,28 +92,33 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
 }
 
 fn download(dir: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(io_error(dir))?;
     for (sub, name) in FILES {
-        let path = dir.join(name);
-        if path.exists() {
-            continue;
-        }
         let url = format!(
             "https://raw.githubusercontent.com/google/mozc/{MOZC_COMMIT}/src/data/{sub}/{name}"
         );
-        eprintln!("downloading {url}");
-        let mut response = ureq::get(&url).call().map_err(|e| format!("{url}: {e}"))?;
-        let part = dir.join(format!("{name}.part"));
-        let mut file = File::create(&part).map_err(io_error(&part))?;
-        std::io::copy(&mut response.body_mut().as_reader(), &mut file)
-            .map_err(|e| format!("{url}: {e}"))?;
-        file.sync_all().map_err(io_error(&part))?;
-        std::fs::rename(&part, &path).map_err(io_error(&path))?;
+        fetch(&url, dir, name)?;
     }
     Ok(dir.to_path_buf())
 }
 
-fn read_source(dir: &Path) -> Result<Source, String> {
+fn fetch(url: &str, dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = dir.join(name);
+    if path.exists() {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(dir).map_err(io_error(dir))?;
+    eprintln!("downloading {url}");
+    let mut response = ureq::get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let part = dir.join(format!("{name}.part"));
+    let mut file = File::create(&part).map_err(io_error(&part))?;
+    std::io::copy(&mut response.body_mut().as_reader(), &mut file)
+        .map_err(|e| format!("{url}: {e}"))?;
+    file.sync_all().map_err(io_error(&part))?;
+    std::fs::rename(&part, &path).map_err(io_error(&path))?;
+    Ok(path)
+}
+
+fn read_source(dir: &Path, skk_jisyo: &Path) -> Result<Source, String> {
     let read = |sub: &str, name: &str| {
         let flat = dir.join(name);
         let path = if flat.exists() {
@@ -123,6 +138,7 @@ fn read_source(dir: &Path) -> Result<Source, String> {
         dictionaries,
         segmenter_def: read("rules", "segmenter.def")?,
         boundary_def: read("rules", "boundary.def")?,
+        skk_jisyo: std::fs::read_to_string(skk_jisyo).map_err(io_error(skk_jisyo))?,
     })
 }
 
