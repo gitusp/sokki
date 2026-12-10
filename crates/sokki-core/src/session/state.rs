@@ -81,7 +81,7 @@ fn plain_char(ev: KeyEvent) -> Option<char> {
     }
 }
 
-fn printable(ev: KeyEvent) -> Option<char> {
+fn inserted_char(ev: KeyEvent) -> Option<char> {
     let m = ev.mods;
     match ev.key {
         Key::Space if !(m.ctrl || m.alt || m.cmd) => Some(' '),
@@ -555,7 +555,7 @@ impl<'a> Step<'a> {
 
     fn pass(&mut self, ev: KeyEvent) {
         self.out.handled = false;
-        match printable(ev) {
+        match inserted_char(ev) {
             Some(c) => self
                 .engine
                 .converter

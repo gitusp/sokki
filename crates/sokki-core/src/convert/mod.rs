@@ -130,7 +130,7 @@ impl Converter {
         let solve = |okuri: Option<usize>| {
             let input = Input {
                 reading: req.reading,
-                text: req.reading,
+                surface: req.reading,
                 from: req.from,
                 left_text: req.left.text,
                 ends_bunsetsu: reading_ends_bunsetsu,
@@ -262,7 +262,7 @@ impl Converter {
         let text_at = char_starts(text);
         let input = Input {
             reading: &reading,
-            text,
+            surface: text,
             from: 0,
             left_text: &ctx.bunsetsu,
             ends_bunsetsu: true,
