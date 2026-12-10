@@ -647,6 +647,96 @@ mod converting {
     }
 }
 
+mod convert_triggers {
+    use super::*;
+    use SpanStyle::{Converted, Focused, Input};
+
+    fn session() -> Session {
+        session_with_config("convert_triggers = \"、。\"\n")
+    }
+
+    #[test]
+    fn with_no_triggers_punctuation_stays_in_the_reading() {
+        let mut s = super::session();
+        type_keys(&mut s, "Kaki,");
+        assert_eq!(preedit(&s), "▽かき、");
+    }
+
+    #[test]
+    fn a_trigger_converts_the_reading_before_it_and_follows_it() {
+        let mut s = session();
+        type_keys(&mut s, "Kyouhaiitenkidesune.");
+        assert_eq!(
+            s.view().preedit,
+            vec![
+                span("▼", Input),
+                span("今日は", Focused),
+                span("いい天気ですね", Converted),
+                span("。", Input),
+            ]
+        );
+        assert_eq!(type_keys(&mut s, "<enter>"), "今日はいい天気ですね。");
+        assert_eq!(type_keys(&mut session(), "Kaki,<C-j>"), "下記、");
+    }
+
+    #[test]
+    fn typing_on_commits_the_conversion_and_the_trigger_then_the_key() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "Kaki,Ka"), "下記、");
+        assert_eq!(preedit(&s), "▽か");
+        assert_eq!(type_keys(&mut session(), "Kaki,ka"), "下記、か");
+        let mut s = session();
+        type_keys(&mut s, "Kaki,");
+        assert_eq!(s.flush(), handled("下記、"));
+    }
+
+    #[test]
+    fn a_trigger_with_no_reading_before_it_stays_in_the_reading() {
+        let mut s = session();
+        type_keys(&mut s, "Q,");
+        assert_eq!(preedit(&s), "▽、");
+    }
+
+    #[test]
+    fn backspace_and_cancel_return_to_the_reading_without_the_trigger() {
+        for key in ["<bs>", "<esc>", "<C-g>"] {
+            let mut s = session();
+            type_keys(&mut s, &format!("Kaki,{key}"));
+            assert_eq!(preedit(&s), "▽かき", "after {key}");
+            type_keys(&mut s, ",");
+            assert_eq!(preedit(&s), "▼下記、", "after {key}");
+        }
+    }
+
+    #[test]
+    fn a_trigger_is_what_the_kana_table_outputs_not_the_key() {
+        let table = KanaTable::parse("#!use-default\n&comma;,&comma;\nz&comma;,、\n").unwrap();
+        let config = Config::parse("convert_triggers = \"、\"\n", "config.toml".into()).unwrap();
+        let mut s = session_on(config.clone(), table.clone());
+        type_keys(&mut s, "Kaki,");
+        assert_eq!(preedit(&s), "▽かき,");
+        let mut s = session_on(config, table);
+        type_keys(&mut s, "Kakiz,");
+        assert_eq!(preedit(&s), "▼下記、");
+    }
+
+    #[test]
+    fn abbrev_does_not_convert_at_a_trigger() {
+        let mut s = session_with_config("convert_triggers = \".\"\n");
+        type_keys(&mut s, "/node.js");
+        assert_eq!(preedit(&s), "▽node.js");
+        assert_eq!(type_keys(&mut s, "<enter>"), "node.js");
+    }
+
+    #[test]
+    fn halfwidth_kana_mode_shows_and_commits_the_trigger_in_halfwidth() {
+        let mut s = session();
+        type_keys(&mut s, "<C-q>Kaki,");
+        assert_eq!(preedit(&s), "▼下記､");
+        assert_eq!(type_keys(&mut s, "<enter>"), "下記､");
+    }
+}
+
 mod abbrev {
     use super::*;
     use SpanStyle::{Focused, Input};
@@ -981,8 +1071,12 @@ mod context {
         }
 
         fn session(&self) -> Session {
+            self.session_on(Config::default())
+        }
+
+        fn session_on(&self, config: Config) -> Session {
             let engine = Engine {
-                config: Config::default(),
+                config,
                 kana: KanaTable::builtin(),
                 converter: mini_converter(),
             };
@@ -1050,6 +1144,22 @@ mod context {
         field.set(Some(("", "ます")));
         type_keys(&mut s, "Kaki<space>");
         assert_eq!(focused_text(&s), "書き");
+    }
+
+    #[test]
+    fn a_trigger_converts_with_the_text_before_and_nothing_after() {
+        let field = Field::default();
+        let config = Config::parse("convert_triggers = \"。\"\n", "config.toml".into()).unwrap();
+        let mut s = field.session_on(config);
+        field.set(Some(("", "ます")));
+        type_keys(&mut s, "Kaki<space>");
+        assert_eq!(focused_text(&s), "書き");
+        type_keys(&mut s, "<C-g><C-g>Kaki.");
+        assert_eq!(focused_text(&s), "下記");
+        type_keys(&mut s, "<C-g><C-g>");
+        field.set(Some(("いい天気です", "ます")));
+        type_keys(&mut s, "Ne.");
+        assert_eq!(focused_text(&s), "ね");
     }
 
     #[test]
