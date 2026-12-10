@@ -34,11 +34,18 @@ final class MarkedTextTests: XCTestCase {
 
     func testTheCaretCountsUTF16UnitsNotScalars() {
         // 𠮷 is one scalar and two UTF-16 units.
-        let spans: [(String, SpanStyle)] = [("▼", .input), ("𠮷野", .focused), ("家", .converted)]
+        let spans: [(String, SpanStyle)] = [("▽", .input), ("𠮷のk", .input)]
         XCTAssertEqual(marked(spans, cursor: 4).selection, NSRange(location: 5, length: 0))
         XCTAssertEqual(marked(spans, cursor: 2).selection, NSRange(location: 3, length: 0))
-        XCTAssertEqual(marked(spans, cursor: 2).focusOffset, 1)
-        XCTAssertEqual(style(marked(spans, cursor: 4), at: 4), kTSMHiliteConvertedText)
+    }
+
+    func testTheSelectionIsTheFocusedBunsetsuInUTF16Units() {
+        // 𠮷 is one scalar and two UTF-16 units.
+        let spans: [(String, SpanStyle)] = [("▼", .input), ("𠮷", .converted), ("野𠮷", .focused), ("家", .converted)]
+        let text = marked(spans, cursor: 5)
+        XCTAssertEqual(text.selection, NSRange(location: 3, length: 3))
+        XCTAssertEqual(text.focusOffset, 3)
+        XCTAssertEqual(style(text, at: 6), kTSMHiliteConvertedText)
     }
 
     func testWithoutAFocusedSpanTheCandidateWindowLinesUpWithTheStart() {
