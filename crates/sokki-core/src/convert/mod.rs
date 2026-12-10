@@ -35,7 +35,8 @@ pub struct Segment {
     pub start: usize,
     pub end: usize,
     /// Best first, and never empty. The reading's plain hiragana and katakana appear here only
-    /// as the first candidate.
+    /// as the first candidate. In a segment that keeps okurigana, they come first only when
+    /// learned or when no other candidate exists.
     pub candidates: Vec<Candidate>,
     /// The reading in hiragana. It is the dictionary's word when there is one, and otherwise
     /// takes the ids of the best path.
@@ -133,10 +134,10 @@ impl Converter {
                     && okuri.is_none_or(|o| keeps_okuri(node, o, len, &req.reading[at[o]..]))
             });
             let path = lat.best_path(&self.dict, Some(req.left.rid), req.right)?;
-            Some((lat, path))
+            Some((lat, path, okuri))
         };
         let okuri = req.okuri.filter(|&o| o > req.from && o < len);
-        let (lat, path) = solve(okuri)
+        let (lat, path, okuri) = solve(okuri)
             .or_else(|| solve(None))
             .expect("unknown nodes leave no position without a path");
 
@@ -181,6 +182,11 @@ impl Converter {
             let mut candidates = nbest::candidates(&lat, &self.dict, &span);
             let reading = &req.reading[at[start]..at[end]];
             let [hiragana, katakana] = add_kana(&mut candidates, reading, self.dict.unknown_id());
+            if okuri.is_some_and(|o| start < o && o < end) {
+                candidates.sort_by_key(|c| {
+                    c.surface == hiragana.surface || c.surface == katakana.surface
+                });
+            }
             rank(&mut candidates, &history, left.text, reading);
             let mut rest = candidates.split_off(1);
             rest.retain(|c| c.surface != hiragana.surface && c.surface != katakana.surface);
