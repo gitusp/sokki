@@ -371,6 +371,14 @@ mod converting {
     }
 
     #[test]
+    fn an_okuri_rule_splits_after_shift_on_its_first_key() {
+        let table = KanaTable::parse("#!use-default\ngq,が<okuri>い\n").unwrap();
+        let mut s = session_with(table);
+        type_keys(&mut s, "NeGq");
+        assert_eq!(preedit(&s), "▼願い");
+    }
+
+    #[test]
     fn a_sentence_converts_into_bunsetsu() {
         let mut s = session();
         type_keys(&mut s, "Kyouhaiitenkidesune<space>");

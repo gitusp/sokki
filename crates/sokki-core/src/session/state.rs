@@ -327,7 +327,15 @@ impl<'a> Step<'a> {
     fn feed_composing(&mut self, mut c: Composing, ch: char) -> State {
         for fed in self.engine.kana.feed(&mut c.romaji, ch) {
             match fed {
-                Fed::Kana(rule) => c.push(&rule.hira),
+                // `TaKq` with `kq,か<okuri>い`: the kana before `<okuri>` joins the reading, as
+                // in macSKK.
+                Fed::Kana(rule) => match rule.okuri {
+                    Some(at) if matches!(c.okuri, Okuri::Pending) => {
+                        c.kana.push_str(&rule.hira[..at]);
+                        c.push(&rule.hira[at..]);
+                    }
+                    _ => c.push(&rule.hira),
+                },
                 Fed::Raw(raw) => c.push(raw.encode_utf8(&mut [0; 4])),
             }
         }
