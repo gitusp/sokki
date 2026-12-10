@@ -335,6 +335,12 @@ fn the_left_context_is_the_last_bunsetsu_of_the_text_before() {
 }
 
 #[test]
+fn a_reading_that_goes_on_into_the_text_after_it_converts_as_such() {
+    let conv = mini_converter();
+    assert_eq!(top_in(&conv, &conv.context("", "た"), "おもっ"), "思っ");
+}
+
+#[test]
 fn whitespace_ends_the_context() {
     let conv = mini_converter();
     assert_eq!(conv.context("私の絵を\n", " を"), Context::default());

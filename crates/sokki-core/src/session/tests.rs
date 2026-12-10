@@ -361,6 +361,11 @@ mod converting {
     }
 
     #[test]
+    fn okurigana_converts_as_a_word_that_goes_on() {
+        assert_eq!(typed("OmoTta"), "思った");
+    }
+
+    #[test]
     fn an_okuri_rule_splits_reading_and_okurigana() {
         let table = KanaTable::parse("#!use-default\ngq,が<okuri>い\n").unwrap();
         let mut s = session_with(table);

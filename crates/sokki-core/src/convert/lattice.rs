@@ -32,6 +32,7 @@ pub(crate) struct Input<'a> {
     pub reading: &'a str,
     pub from: usize,
     pub left_text: &'a str,
+    pub ends_bunsetsu: bool,
 }
 
 pub(crate) fn char_starts(s: &str) -> Vec<usize> {
@@ -149,7 +150,7 @@ impl<'a> Lattice<'a> {
             if node.start == input.from {
                 node.cost += dict.prefix_penalty(node.lid);
             }
-            if node.end == len {
+            if node.end == len && input.ends_bunsetsu {
                 node.cost += dict.suffix_penalty(node.rid);
             }
         }

@@ -19,6 +19,7 @@ pub(crate) struct Span<'a> {
     pub left_rid: PosId,
     pub right: &'a [Right],
     pub reject_inner_boundaries: bool,
+    pub ends_bunsetsu: bool,
 }
 
 impl Span<'_> {
@@ -111,7 +112,7 @@ fn backward_search(lat: &Lattice, dict: &SystemDict, span: &Span, forward: &[i32
         let k = partials[i].node;
         let node = &nodes[k];
         if node.start == span.start {
-            let path = complete(lat, dict, &partials, i, total);
+            let path = complete(lat, dict, span, &partials, i, total);
             match seen.get(&path.candidate.surface) {
                 Some(&j) if found[j].rank <= path.rank => {}
                 Some(&j) => found[j] = path,
@@ -138,7 +139,14 @@ fn backward_search(lat: &Lattice, dict: &SystemDict, span: &Span, forward: &[i32
     found
 }
 
-fn complete(lat: &Lattice, dict: &SystemDict, partials: &[Partial], i: usize, total: i32) -> Found {
+fn complete(
+    lat: &Lattice,
+    dict: &SystemDict,
+    span: &Span,
+    partials: &[Partial],
+    i: usize,
+    total: i32,
+) -> Found {
     let nodes = &lat.nodes;
     let first = &nodes[partials[i].node];
     let mut surface = String::new();
@@ -158,8 +166,13 @@ fn complete(lat: &Lattice, dict: &SystemDict, partials: &[Partial], i: usize, to
         prev = Some(partials[j].node);
         at = partials[j].next;
     }
+    let suffix = if span.ends_bunsetsu {
+        dict.suffix_penalty(rid)
+    } else {
+        0
+    };
     Found {
-        rank: total + dict.prefix_penalty(first.lid) + dict.suffix_penalty(rid),
+        rank: total + dict.prefix_penalty(first.lid) + suffix,
         structure,
         candidate: Candidate {
             surface,
