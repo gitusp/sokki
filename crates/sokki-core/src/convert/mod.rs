@@ -170,6 +170,7 @@ impl Converter {
                     cost: 0,
                 }]
             });
+            let whole_reading = start == 0 && end == len;
             let span = nbest::Span {
                 start,
                 end,
@@ -180,11 +181,12 @@ impl Converter {
                 },
                 reject_inner_boundaries: !(i == 0 && first_end.is_some()),
                 ends_bunsetsu: end < len || reading_ends_bunsetsu,
+                whole_reading,
             };
             let mut candidates = nbest::candidates(&lat, &self.dict, &span);
             let reading = &req.reading[at[start]..at[end]];
             let [hiragana, katakana] = add_kana(&mut candidates, reading, self.dict.unknown_id());
-            if okuri.is_some_and(|o| start < o && o < end) || (start == 0 && end == len) {
+            if okuri.is_some_and(|o| start < o && o < end) || whole_reading {
                 candidates.sort_by_key(|c| {
                     c.surface == hiragana.surface || c.surface == katakana.surface
                 });
