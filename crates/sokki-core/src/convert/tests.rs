@@ -265,6 +265,28 @@ fn okurigana_drops_the_reading_in_kana_when_a_word_keeps_the_okurigana() {
 }
 
 #[test]
+fn a_bunsetsu_over_the_whole_reading_drops_the_reading_in_kana_for_a_word() {
+    let conv = mini_converter();
+    for (reading, word) in [("いい", "良い"), ("わた", "綿")] {
+        let segments = conv.convert(&request(reading, START));
+        assert_eq!(segments.len(), 1, "{reading} is one bunsetsu");
+        let list = surfaces(&segments[0]);
+        let katakana = crate::kana::chars::hira_to_kata(reading);
+        assert_eq!(list[0], word, "{list:?}");
+        assert!(
+            !list.contains(&reading) && !list.contains(&katakana.as_str()),
+            "{list:?}"
+        );
+    }
+
+    let segments = conv.convert(&request("がっこ", START));
+    assert_eq!(
+        segments.iter().map(surfaces).collect::<Vec<_>>(),
+        [["ガッコ"]]
+    );
+}
+
+#[test]
 fn choosing_a_lower_candidate_puts_it_first_next_time() {
     let conv = mini_converter();
     assert_eq!(top(&conv, START, "かんじ", None), "感じ");
