@@ -504,7 +504,11 @@ mod converting {
 
     #[test]
     fn a_digit_past_the_last_candidate_does_nothing() {
-        let mut s = session();
+        let config = Config {
+            candidate_labels: "1234567".to_string().try_into().unwrap(),
+            ..Config::default()
+        };
+        let mut s = session_on(config, KanaTable::builtin());
         type_keys(&mut s, "Kanji<space><up>");
         let before = s.view();
         let items = before.candidates.clone().unwrap().items;

@@ -433,3 +433,15 @@ fn the_reading_picks_how_an_ambiguous_right_word_reads() {
         "が after a noun is a case particle, not the conjunctive particle after 書く"
     );
 }
+
+#[test]
+fn a_word_over_the_whole_bunsetsu_comes_before_a_shorter_word_and_a_particle() {
+    let conv = mini_converter();
+    assert_eq!(top_in(&conv, &Context::default(), "なに"), "何");
+    assert_eq!(
+        top_in(&conv, &conv.context("この", ""), "なに"),
+        "何",
+        "名に is a cheaper path after この"
+    );
+    assert_eq!(top_in(&conv, &Context::default(), "この"), "此の");
+}

@@ -12,6 +12,10 @@ const MIN_COST: i32 = 100;
 const COST_OFFSET: i32 = 6907;
 const STRUCTURE_OFFSET: i32 = 3453;
 const MIN_STRUCTURE_OFFSET: i32 = 1151;
+/// Added to the rank of a candidate of two or more words in a bunsetsu over the whole reading,
+/// so that one word for the whole reading comes before a shorter word and a particle: 何 before
+/// 名に, 此の before 子の.
+const SPLIT_PENALTY: i32 = 1000;
 
 pub(crate) struct Span<'a> {
     pub start: usize,
@@ -20,6 +24,7 @@ pub(crate) struct Span<'a> {
     pub right: &'a [Right],
     pub reject_inner_boundaries: bool,
     pub ends_bunsetsu: bool,
+    pub whole_reading: bool,
 }
 
 impl Span<'_> {
@@ -171,8 +176,13 @@ fn complete(
     } else {
         0
     };
+    let split = if span.whole_reading && partials[i].next.is_some() {
+        SPLIT_PENALTY
+    } else {
+        0
+    };
     Found {
-        rank: total + dict.prefix_penalty(first.lid) + suffix,
+        rank: total + dict.prefix_penalty(first.lid) + suffix + split,
         structure,
         candidate: Candidate {
             surface,
