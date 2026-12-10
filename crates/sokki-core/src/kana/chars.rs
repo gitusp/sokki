@@ -10,6 +10,11 @@ pub fn hira_to_kata(s: &str) -> String {
         .collect()
 }
 
+/// Whether `c` is hiragana, katakana, the long vowel mark, or a kana iteration mark.
+pub fn is_kana(c: char) -> bool {
+    matches!(c, 'ぁ'..='ゖ' | 'ゝ' | 'ゞ' | 'ァ'..='ヺ' | 'ー' | 'ヽ' | 'ヾ')
+}
+
 pub fn kata_to_hira(s: &str) -> String {
     s.chars()
         .map(|c| match c {

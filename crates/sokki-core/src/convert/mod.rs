@@ -10,7 +10,7 @@ mod tests;
 pub use context::Context;
 pub use history::History;
 
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -79,7 +79,8 @@ pub struct Request<'a> {
     pub from: usize,
     /// When set, the first returned segment spans exactly `from..first_end`.
     pub first_end: Option<usize>,
-    /// Char offset where SKK okurigana starts. The word covering it must keep the okurigana as kana.
+    /// Char offset where SKK okurigana starts. The reading stops at its first kana. The words
+    /// keep the okurigana as kana.
     pub okuri: Option<usize>,
     pub left: Left<'a>,
     /// The ways the text after the reading can start. The reading's last word connects to the
@@ -121,17 +122,18 @@ impl Converter {
         }
         let first_end = req.first_end.filter(|&e| e > req.from && e <= len);
         let reading_ends_bunsetsu = req.okuri.is_none() && req.right == EOS;
-        let input = Input {
-            reading: req.reading,
-            from: req.from,
-            left_text: req.left.text,
-            ends_bunsetsu: reading_ends_bunsetsu,
-        };
         let solve = |okuri: Option<usize>| {
+            let input = Input {
+                reading: req.reading,
+                from: req.from,
+                left_text: req.left.text,
+                ends_bunsetsu: reading_ends_bunsetsu,
+                okuri,
+            };
             let lat = Lattice::build(&self.dict, &history, &input, |node| {
                 let crosses = |at: usize| node.start < at && at < node.end;
                 first_end.is_none_or(|e| !crosses(e))
-                    && okuri.is_none_or(|o| keeps_okuri(node, o, len, &req.reading[at[o]..]))
+                    && okuri.is_none_or(|o| keeps_okuri(node, o, req.reading, &at))
             });
             let path = lat.best_path(&self.dict, Some(req.left.rid), req.right)?;
             Some((lat, path, okuri))
@@ -269,9 +271,19 @@ fn rank(candidates: &mut [Candidate], history: &History, left: &str, reading: &s
     });
 }
 
-fn keeps_okuri(node: &Node, okuri: usize, len: usize, okurigana: &str) -> bool {
-    node.end <= okuri
-        || (node.start < okuri && node.end == len && node.surface.ends_with(okurigana))
+fn keeps_okuri(node: &Node, okuri: usize, reading: &str, at: &[usize]) -> bool {
+    match node.end.cmp(&okuri) {
+        Ordering::Less => true,
+        Ordering::Equal => ends_like_skk_stem(&node.surface),
+        Ordering::Greater => {
+            let covered = &reading[at[node.start.max(okuri)]..at[node.end]];
+            node.surface.ends_with(covered)
+        }
+    }
+}
+
+fn ends_like_skk_stem(surface: &str) -> bool {
+    !surface.ends_with(chars::is_kana)
 }
 
 /// Adds the reading's hiragana and katakana to `candidates` when they are missing, and returns

@@ -8,6 +8,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
+use fst::automaton::{Automaton, Str};
+use fst::{IntoStreamer, Streamer};
+
 /// A Mozc part-of-speech id from `id.def`. 0 is BOS/EOS.
 pub type PosId = u16;
 
@@ -170,6 +173,29 @@ fn run(packed: u64) -> Range<usize> {
     first..first + (packed & 0xffff) as usize
 }
 
+struct MaxChars(usize);
+
+impl Automaton for MaxChars {
+    type State = usize;
+
+    fn start(&self) -> usize {
+        0
+    }
+
+    fn is_match(&self, _: &usize) -> bool {
+        true
+    }
+
+    fn can_match(&self, &chars: &usize) -> bool {
+        chars <= self.0
+    }
+
+    fn accept(&self, &chars: &usize, byte: u8) -> usize {
+        let starts_char = byte & 0xc0 != 0x80;
+        chars + usize::from(starts_char)
+    }
+}
+
 /// Calls `f(end, range)` for every key of `fst` that is a prefix of `text`, where `end` is the
 /// key's byte length and `range` is the run its value `first << 16 | count` packs.
 fn for_each_key_prefix(
@@ -287,6 +313,33 @@ impl SystemDict {
         for_each_key_prefix(&self.index, text, |end, run| {
             run.filter_map(|k| self.entry(k)).for_each(|e| f(end, e));
         });
+    }
+
+    /// Calls `f(rest, entry)` for every entry whose reading is `prefix` followed by a
+    /// non-empty `rest` of at most `max_rest` chars.
+    pub fn for_each_extension<'a>(
+        &'a self,
+        prefix: &str,
+        max_rest: usize,
+        mut f: impl FnMut(&str, Entry<'a>),
+    ) {
+        let bound = MaxChars(prefix.chars().count() + max_rest);
+        let mut keys = self
+            .index
+            .search(Str::new(prefix).starts_with().intersection(bound))
+            .into_stream();
+        while let Some((key, out)) = keys.next() {
+            let Some(rest) = key
+                .get(prefix.len()..)
+                .filter(|rest| !rest.is_empty())
+                .and_then(|rest| std::str::from_utf8(rest).ok())
+            else {
+                continue;
+            };
+            run(out.value())
+                .filter_map(|k| self.entry(k))
+                .for_each(|e| f(rest, e));
+        }
     }
 
     /// Calls `f(end, entry)` for every entry whose surface is a prefix of `text`, where `end`

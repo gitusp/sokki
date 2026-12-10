@@ -7,6 +7,9 @@ use crate::dict::{Entry, PosId, SystemDict};
 const UNKNOWN_COST: i32 = 20_000;
 const UNIGRAM_DISCOUNT: i32 = 3_000;
 const BIGRAM_DISCOUNT: i32 = 3_000;
+/// Mozc splits an inflected word right after the kana it inflects with, as 重かっ, so one char
+/// covers it.
+const MAX_OVERHANG: usize = 1;
 
 pub(crate) const INFINITE: i32 = i32::MAX / 2;
 
@@ -33,6 +36,7 @@ pub(crate) struct Input<'a> {
     pub from: usize,
     pub left_text: &'a str,
     pub ends_bunsetsu: bool,
+    pub okuri: Option<usize>,
 }
 
 pub(crate) fn char_starts(s: &str) -> Vec<usize> {
@@ -115,6 +119,19 @@ impl<'a> Lattice<'a> {
                 let end = char_of_byte[at[start] + bytes];
                 push(Node::word(start, end, e), &mut nodes);
             });
+            let uncut_word_crosses_okuri =
+                |o: usize| start < o && nodes[first..].iter().any(|node| node.end == len);
+            if input.okuri.is_some_and(|o| !uncut_word_crosses_okuri(o)) {
+                dict.for_each_extension(&reading[at[start]..], MAX_OVERHANG, |rest, e| {
+                    if let Some(surface) = e.surface.strip_suffix(rest) {
+                        let node = Node {
+                            surface: Cow::Borrowed(surface),
+                            ..Node::word(start, len, e)
+                        };
+                        push(node, &mut nodes);
+                    }
+                });
+            }
             let last = len.min(start + history.max_reading_chars());
             for end in start + 1..=last {
                 let span = &reading[at[start]..at[end]];
