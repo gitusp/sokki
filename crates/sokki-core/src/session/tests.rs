@@ -473,14 +473,45 @@ mod converting {
     }
 
     #[test]
-    fn digits_pick_from_an_open_window() {
+    fn a_digit_in_an_open_window_commits_its_candidate_which_comes_first_next_time() {
         let mut s = session();
         type_keys(&mut s, "Kanji<space><space>");
         let items = s.view().candidates.unwrap().items;
-        assert_eq!(type_keys(&mut s, "3"), "");
+        assert_eq!(type_keys(&mut s, "4"), items[3]);
+        assert_eq!(preedit(&s), "");
         assert_eq!(s.view().candidates, None);
-        assert_eq!(focused_text(&s), items[2]);
-        assert_eq!(type_keys(&mut s, "<enter>"), items[2]);
+        type_keys(&mut s, "Kanji<space>");
+        assert_eq!(focused_text(&s), items[3]);
+    }
+
+    #[test]
+    fn a_digit_moves_to_the_next_bunsetsu_and_commits_in_the_last() {
+        let mut s = session();
+        type_keys(&mut s, "Kyouhaiitenkidesune<space><space>");
+        let first = s.view().candidates.unwrap().items;
+        assert_eq!(type_keys(&mut s, "3"), "");
+        let view = s.view();
+        assert_eq!(view.candidates, None);
+        assert_eq!(view.preedit[1].text, first[2]);
+        assert_eq!(view.preedit[1].style, Converted);
+        assert_eq!(view.preedit[2].text, "いい天気ですね");
+        assert_eq!(view.preedit[2].style, Focused);
+        type_keys(&mut s, "<space>");
+        let last = s.view().candidates.unwrap().items;
+        assert_eq!(type_keys(&mut s, "3"), format!("{}{}", first[2], last[2]));
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn a_digit_past_the_last_candidate_does_nothing() {
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space><up>");
+        let before = s.view();
+        let items = before.candidates.clone().unwrap().items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(type_keys(&mut s, "2"), "");
+        assert_eq!(s.view(), before);
+        assert_eq!(type_keys(&mut s, "1"), items[0]);
     }
 
     #[test]
@@ -505,10 +536,10 @@ mod converting {
         type_keys(&mut s, "<pagedown>");
         let list = s.view().candidates.unwrap();
         assert_eq!((list.page, list.selected), (1, 0));
-        type_keys(&mut s, "2");
-        assert_eq!(focused_text(&s), list.items[1]);
         type_keys(&mut s, "<pageup>");
         assert_eq!(s.view().candidates.unwrap().page, 0);
+        type_keys(&mut s, "<pagedown>");
+        assert_eq!(type_keys(&mut s, "2"), list.items[1]);
     }
 
     #[test]
@@ -701,6 +732,15 @@ mod convert_triggers {
         let mut s = session();
         type_keys(&mut s, "Kaki,");
         assert_eq!(s.flush(), handled("下記、"));
+    }
+
+    #[test]
+    fn a_digit_in_an_open_window_commits_its_candidate_and_the_trigger() {
+        let mut s = session();
+        type_keys(&mut s, "Kaki,<space>");
+        let items = s.view().candidates.unwrap().items;
+        assert_eq!(type_keys(&mut s, "3"), format!("{}、", items[2]));
+        assert_eq!(preedit(&s), "");
     }
 
     #[test]
@@ -918,14 +958,14 @@ mod abbrev {
     #[test]
     fn a_picked_candidate_comes_first_next_time() {
         let cases = [
-            ("/interface<space>", "<space><space>3", "界面"),
-            ("/rust<space>", "<space>", "ｒｕｓｔ"),
+            ("/interface<space>", "<space>3", "界面"),
+            ("/rust<space>", "<space><enter>", "ｒｕｓｔ"),
         ];
         for (convert, keys, picked) in cases {
             let mut s = session();
             type_keys(&mut s, convert);
             assert_ne!(focused_text(&s), picked);
-            assert_eq!(type_keys(&mut s, &format!("{keys}<enter>")), picked);
+            assert_eq!(type_keys(&mut s, keys), picked);
             type_keys(&mut s, convert);
             assert_eq!(focused_text(&s), picked, "after {convert}");
         }
@@ -1040,9 +1080,9 @@ mod keymap {
         assert_eq!(s.view().candidates.unwrap().items[0], eighth);
         type_keys(&mut s, "<pageup><space><space>");
         assert_eq!(s.view().candidates.unwrap().selected, 2);
-        assert_eq!(type_keys(&mut s, "s"), "");
-        assert_eq!(s.view().candidates, None);
-        assert_eq!(focused_text(&s), list.items[1]);
+        assert_eq!(type_keys(&mut s, "s"), list.items[1]);
+        assert_eq!(preedit(&s), "");
+        type_keys(&mut s, "Kanji<space>");
         assert_eq!(type_keys(&mut s, "s"), list.items[1]);
         assert_eq!(preedit(&s), "s");
     }
