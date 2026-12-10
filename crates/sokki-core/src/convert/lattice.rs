@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 
-use super::Right;
 use super::history::History;
 use crate::dict::{Entry, PosId, SystemDict};
 
@@ -44,17 +43,6 @@ pub(crate) fn char_starts(s: &str) -> Vec<usize> {
         .map(|(b, _)| b)
         .chain(std::iter::once(s.len()))
         .collect()
-}
-
-/// The cost of ending a path on a word with right id `rid`: the cheapest connection to one of
-/// the ways `right` says the following text can start, plus that way's cost. An empty `right`
-/// costs nothing.
-pub(crate) fn connect_right(dict: &SystemDict, rid: PosId, right: &[Right]) -> i32 {
-    right
-        .iter()
-        .map(|next| dict.connection(rid, next.lid) + next.cost)
-        .min()
-        .unwrap_or(0)
 }
 
 /// The char offset of each byte offset in `at`, the output of `char_starts`.
@@ -191,14 +179,9 @@ impl<'a> Lattice<'a> {
         }
     }
 
-    /// The cheapest path from `from` to the end. `left_rid` is the right id of what comes
-    /// before, 0 for BOS. `right` is what comes after, as `connect_right` takes it.
-    pub fn best_path(
-        &self,
-        dict: &SystemDict,
-        left_rid: PosId,
-        right: &[Right],
-    ) -> Option<Vec<usize>> {
+    /// The cheapest path from `from` to EOS. `left_rid` is the right id of what comes before,
+    /// 0 for BOS.
+    pub fn best_path(&self, dict: &SystemDict, left_rid: PosId) -> Option<Vec<usize>> {
         let nodes = &self.nodes;
         let mut best = vec![INFINITE; nodes.len()];
         let mut back = vec![usize::MAX; nodes.len()];
@@ -221,7 +204,7 @@ impl<'a> Lattice<'a> {
         let mut k = *self.ending_at[self.len]
             .iter()
             .filter(|&&k| best[k] != INFINITE)
-            .min_by_key(|&&k| best[k] + connect_right(dict, nodes[k].rid, right))?;
+            .min_by_key(|&&k| best[k] + dict.connection(nodes[k].rid, 0))?;
         let mut path = vec![k];
         while back[k] != usize::MAX {
             k = back[k];

@@ -50,17 +50,6 @@ pub struct Left<'a> {
     pub rid: PosId,
 }
 
-/// One way the text after the reading can start: the left id of its first word, and the cost
-/// of the rest of that text when it starts with that word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Right {
-    pub lid: PosId,
-    pub cost: i32,
-}
-
-/// Nothing follows the reading.
-pub const EOS: &[Right] = &[Right { lid: 0, cost: 0 }];
-
 impl Candidate {
     pub fn as_left(&self) -> Left<'_> {
         Left {
@@ -81,9 +70,6 @@ pub struct Request<'a> {
     /// keep the okurigana as kana.
     pub okuri: Option<usize>,
     pub left: Left<'a>,
-    /// The ways the text after the reading can start. The reading's last word connects to the
-    /// cheapest of them.
-    pub right: &'a [Right],
 }
 
 pub struct Converter {
@@ -110,7 +96,7 @@ impl Converter {
     }
 
     /// Segments `reading[from..]` into bunsetsu and ranks candidates for each one, using the
-    /// context on both sides, the neighbouring bunsetsu, and the learning history.
+    /// left context, the neighbouring bunsetsu, and the learning history.
     pub fn convert(&self, req: &Request) -> Vec<Segment> {
         let history = self.history();
         let at = char_starts(req.reading);
@@ -119,7 +105,7 @@ impl Converter {
             return Vec::new();
         }
         let first_end = req.first_end.filter(|&e| e > req.from && e <= len);
-        let reading_ends_bunsetsu = req.okuri.is_none() && req.right == EOS;
+        let reading_ends_bunsetsu = req.okuri.is_none();
         let solve = |okuri: Option<usize>| {
             let input = Input {
                 reading: req.reading,
@@ -133,7 +119,7 @@ impl Converter {
                 first_end.is_none_or(|e| !crosses(e))
                     && okuri.is_none_or(|o| keeps_okuri(node, o, req.reading, &at))
             });
-            let path = lat.best_path(&self.dict, req.left.rid, req.right)?;
+            let path = lat.best_path(&self.dict, req.left.rid)?;
             Some((lat, path, okuri))
         };
         let okuri = req.okuri.filter(|&o| o > req.from && o < len);
@@ -162,21 +148,12 @@ impl Converter {
                 Some(prev) => prev.candidates[0].as_left(),
                 None => req.left,
             };
-            let next = bunsetsu.get(i + 1).map(|next| {
-                [Right {
-                    lid: lat.nodes[next[0]].lid,
-                    cost: 0,
-                }]
-            });
             let whole_reading = start == 0 && end == len;
             let span = nbest::Span {
                 start,
                 end,
                 left_rid: left.rid,
-                right: match &next {
-                    Some(next) => next,
-                    None => req.right,
-                },
+                right_lid: bunsetsu.get(i + 1).map_or(0, |next| lat.nodes[next[0]].lid),
                 reject_inner_boundaries: !(i == 0 && first_end.is_some()),
                 ends_bunsetsu: end < len || reading_ends_bunsetsu,
                 whole_reading,

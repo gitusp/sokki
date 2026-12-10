@@ -1,4 +1,4 @@
-use crate::convert::{Candidate, EOS, Left, Request, Segment};
+use crate::convert::{Candidate, Left, Request, Segment};
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
 use crate::keymap::{self, Action, CandidateLabels};
@@ -435,7 +435,6 @@ impl<'a> Step<'a> {
                 first_end: None,
                 okuri,
                 left,
-                right: EOS,
             }),
             Source::Abbrev => vec![converter.convert_abbrev(&reading, left)],
         };
@@ -474,7 +473,6 @@ impl<'a> Step<'a> {
             first_end: Some(end),
             okuri,
             left,
-            right: EOS,
         });
         v.segments.truncate(v.focus);
         v.segments.extend(fresh.into_iter().map(SegmentState::new));

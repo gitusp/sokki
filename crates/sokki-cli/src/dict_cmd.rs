@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sokki_core::dict::{self, Source, SystemDict};
-use sokki_core::{Converter, EOS, History, Left, Paths, Request, Segment};
+use sokki_core::{Converter, History, Left, Paths, Request, Segment};
 
 use crate::{paths, take_option, take_switch};
 
@@ -154,7 +154,6 @@ fn convert_from_start(converter: &Converter, reading: &str) -> Vec<Segment> {
         first_end: None,
         okuri: None,
         left: Left { text: "", rid: 0 },
-        right: EOS,
     })
 }
 

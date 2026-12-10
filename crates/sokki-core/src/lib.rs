@@ -8,7 +8,7 @@ pub mod session;
 pub mod view;
 
 pub use config::{Config, Paths};
-pub use convert::{Candidate, Converter, EOS, History, Left, Request, Right, Segment};
+pub use convert::{Candidate, Converter, History, Left, Request, Segment};
 pub use dict::{PosId, SystemDict};
 pub use kana::KanaTable;
 pub use key::{Key, KeyEvent, Modifiers};

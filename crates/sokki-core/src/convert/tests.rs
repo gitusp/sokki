@@ -8,7 +8,6 @@ fn request<'a>(reading: &'a str, left: Left<'a>) -> Request<'a> {
         first_end: None,
         okuri: None,
         left,
-        right: EOS,
     }
 }
 
