@@ -51,7 +51,7 @@ pub struct Left<'a> {
 }
 
 /// Committed text to the left of the caret, as the converter understands it: the surface and
-/// right id of its last bunsetsu. The default is the start of text. Owned by a session.
+/// right id of its last bunsetsu. The default is the start of text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
     bunsetsu: String,
@@ -66,7 +66,6 @@ impl Context {
         }
     }
 
-    /// Forgets the left context, as when the IME becomes active.
     pub fn reset(&mut self) {
         *self = Context::default();
     }
@@ -239,8 +238,7 @@ impl Converter {
     }
 
     /// Learns the chosen candidates and advances `ctx` past them. Each pair is a segment's
-    /// reading and the candidate the user committed for it. The bigram key of the first one is
-    /// the bunsetsu in `ctx`, and of each later one the candidate before it.
+    /// reading and the candidate the user committed for it.
     pub fn commit(&self, ctx: &mut Context, chosen: &[(&str, &Candidate)]) {
         let mut history = self.history();
         for (reading, candidate) in chosen {
@@ -251,11 +249,6 @@ impl Converter {
     }
 
     /// Advances `ctx` past text the user typed without converting, such as kana or ASCII.
-    ///
-    /// Kana is analyzed with nodes whose surface is the kana itself. If it joins the previous
-    /// bunsetsu (no boundary between them), it is appended to it, as `を` after `絵` gives
-    /// `絵を`. Otherwise its last bunsetsu replaces the context. Other text becomes the context
-    /// with right id 0, like the start of input.
     pub fn commit_direct(&self, ctx: &mut Context, text: &str) {
         if text.is_empty() {
             return;

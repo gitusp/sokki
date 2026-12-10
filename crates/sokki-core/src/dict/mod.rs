@@ -49,10 +49,6 @@ enum Section {
 }
 
 /// The compiled system dictionary (`system.dict`), memory-mapped.
-///
-/// One file holds the reading index, entries, surfaces, the connection matrix, the bunsetsu
-/// boundary table, and the prefix and suffix penalties, all derived from Mozc's OSS data, and
-/// the abbrev index from SKK-JISYO.L.
 pub struct SystemDict {
     bytes: Arc<Bytes>,
     index: fst::raw::Fst<SectionBytes>,

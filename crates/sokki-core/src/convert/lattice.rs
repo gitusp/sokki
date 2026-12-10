@@ -32,7 +32,6 @@ pub(crate) struct Lattice<'a> {
 
 pub(crate) struct Input<'a> {
     pub reading: &'a str,
-    /// The text the reading spells, char for char. Unknown-word nodes take their surface from it.
     pub text: &'a str,
     pub from: usize,
     pub left_text: &'a str,
@@ -183,8 +182,6 @@ impl<'a> Lattice<'a> {
         }
     }
 
-    /// The cheapest path from `from` to EOS. `left_rid` is the right id of what comes before,
-    /// 0 for BOS.
     pub fn best_path(&self, dict: &SystemDict, left_rid: PosId) -> Option<Vec<usize>> {
         let nodes = &self.nodes;
         let mut best = vec![INFINITE; nodes.len()];

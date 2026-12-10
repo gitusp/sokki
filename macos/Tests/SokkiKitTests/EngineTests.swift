@@ -58,7 +58,6 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(session.view().preedit, [])
     }
 
-    /// What the session committed converts the next reading, until `resetContext`.
     func testTheCommittedTextReachesTheNextConversionUntilReset() throws {
         let session = SokkiSession(engine: try realEngine())
         func convertUri() -> String {

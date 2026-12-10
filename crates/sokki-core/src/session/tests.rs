@@ -5,7 +5,6 @@ use crate::convert::testing::mini_converter;
 use crate::key::parse_keys;
 use crate::view::{PreeditSpan, SpanStyle};
 
-/// A session on the mini dictionary.
 fn session_on(config: Config, kana: KanaTable) -> Session {
     let engine = Engine {
         config,

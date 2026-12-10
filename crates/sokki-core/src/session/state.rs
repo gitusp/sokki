@@ -81,7 +81,6 @@ fn plain_char(ev: KeyEvent) -> Option<char> {
     }
 }
 
-/// The char that the application inserts for a key the session passes to it.
 fn printable(ev: KeyEvent) -> Option<char> {
     let m = ev.mods;
     match ev.key {
@@ -549,14 +548,11 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Commits text the user typed without converting, and advances the context past it.
     fn commit_direct(&mut self, text: &str) {
         self.out.commit.push_str(text);
         self.engine.converter.commit_direct(self.context, text);
     }
 
-    /// Lets the application handle the key. When it inserts a char, the context goes on past
-    /// that char. Any other key resets the context, since the session cannot see what it did.
     fn pass(&mut self, ev: KeyEvent) {
         self.out.handled = false;
         match printable(ev) {

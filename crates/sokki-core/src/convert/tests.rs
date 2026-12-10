@@ -36,7 +36,6 @@ fn find<'a>(segment: &'a Segment, surface: &str) -> &'a Candidate {
         .unwrap_or_else(|| panic!("{surface} is a candidate in {:?}", surfaces(segment)))
 }
 
-/// Converts `reading` as one bunsetsu after `ctx`, and commits `surface` for it.
 fn choose(conv: &Converter, ctx: &mut Context, reading: &str, okuri: Option<usize>, surface: &str) {
     let segments = conv.convert(&Request {
         okuri,
