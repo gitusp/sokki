@@ -1,4 +1,3 @@
-mod context;
 mod history;
 mod lattice;
 mod nbest;
@@ -7,7 +6,6 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
-pub use context::Context;
 pub use history::History;
 
 use std::cmp::{Ordering, Reverse};
@@ -52,16 +50,26 @@ pub struct Left<'a> {
     pub rid: PosId,
 }
 
-/// One way the text after the reading can start: the left id of its first word, and the cost
-/// of the rest of that text when it starts with that word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Right {
-    pub lid: PosId,
-    pub cost: i32,
+/// Committed text to the left of the caret, as the converter understands it: the surface and
+/// right id of its last bunsetsu. The default is the start of text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Context {
+    bunsetsu: String,
+    rid: PosId,
 }
 
-/// Nothing follows the reading.
-pub const EOS: &[Right] = &[Right { lid: 0, cost: 0 }];
+impl Context {
+    pub fn left(&self) -> Left<'_> {
+        Left {
+            text: &self.bunsetsu,
+            rid: self.rid,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Context::default();
+    }
+}
 
 impl Candidate {
     pub fn as_left(&self) -> Left<'_> {
@@ -83,9 +91,6 @@ pub struct Request<'a> {
     /// keep the okurigana as kana.
     pub okuri: Option<usize>,
     pub left: Left<'a>,
-    /// The ways the text after the reading can start. The reading's last word connects to the
-    /// cheapest of them.
-    pub right: &'a [Right],
 }
 
 pub struct Converter {
@@ -112,7 +117,7 @@ impl Converter {
     }
 
     /// Segments `reading[from..]` into bunsetsu and ranks candidates for each one, using the
-    /// context on both sides, the neighbouring bunsetsu, and the learning history.
+    /// left context, the neighbouring bunsetsu, and the learning history.
     pub fn convert(&self, req: &Request) -> Vec<Segment> {
         let history = self.history();
         let at = char_starts(req.reading);
@@ -121,10 +126,11 @@ impl Converter {
             return Vec::new();
         }
         let first_end = req.first_end.filter(|&e| e > req.from && e <= len);
-        let reading_ends_bunsetsu = req.okuri.is_none() && req.right == EOS;
+        let reading_ends_bunsetsu = req.okuri.is_none();
         let solve = |okuri: Option<usize>| {
             let input = Input {
                 reading: req.reading,
+                surface: req.reading,
                 from: req.from,
                 left_text: req.left.text,
                 ends_bunsetsu: reading_ends_bunsetsu,
@@ -135,7 +141,7 @@ impl Converter {
                 first_end.is_none_or(|e| !crosses(e))
                     && okuri.is_none_or(|o| keeps_okuri(node, o, req.reading, &at))
             });
-            let path = lat.best_path(&self.dict, Some(req.left.rid), req.right)?;
+            let path = lat.best_path(&self.dict, req.left.rid)?;
             Some((lat, path, okuri))
         };
         let okuri = req.okuri.filter(|&o| o > req.from && o < len);
@@ -164,21 +170,12 @@ impl Converter {
                 Some(prev) => prev.candidates[0].as_left(),
                 None => req.left,
             };
-            let next = bunsetsu.get(i + 1).map(|next| {
-                [Right {
-                    lid: lat.nodes[next[0]].lid,
-                    cost: 0,
-                }]
-            });
             let whole_reading = start == 0 && end == len;
             let span = nbest::Span {
                 start,
                 end,
                 left_rid: left.rid,
-                right: match &next {
-                    Some(next) => next,
-                    None => req.right,
-                },
+                right_lid: bunsetsu.get(i + 1).map_or(0, |next| lat.nodes[next[0]].lid),
                 reject_inner_boundaries: !(i == 0 && first_end.is_some()),
                 ends_bunsetsu: end < len || reading_ends_bunsetsu,
                 whole_reading,
@@ -240,16 +237,64 @@ impl Converter {
         }
     }
 
-    /// Learns the chosen candidates. Each pair is a segment's reading and the candidate the user
-    /// committed for it. `left` is the surface of the bunsetsu before the first segment, the
-    /// bigram key for it. It is empty at the start of text.
-    pub fn commit(&self, left: &str, chosen: &[(&str, &Candidate)]) {
+    /// Learns the chosen candidates and advances `ctx` past them. Each pair is a segment's
+    /// reading and the candidate the user committed for it.
+    pub fn commit(&self, ctx: &mut Context, chosen: &[(&str, &Candidate)]) {
         let mut history = self.history();
-        let mut prev = left;
         for (reading, candidate) in chosen {
-            history.record(prev, reading, candidate);
-            prev = &candidate.surface;
+            history.record(&ctx.bunsetsu, reading, candidate);
+            ctx.bunsetsu.clone_from(&candidate.surface);
+            ctx.rid = candidate.rid;
         }
+    }
+
+    /// Advances `ctx` past text the user typed without converting, such as kana or ASCII.
+    pub fn commit_direct(&self, ctx: &mut Context, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if !text.chars().all(chars::is_kana) {
+            ctx.bunsetsu = text.to_string();
+            ctx.rid = 0;
+            return;
+        }
+        let reading = chars::kata_to_hira(text);
+        let text_at = char_starts(text);
+        let input = Input {
+            reading: &reading,
+            surface: text,
+            from: 0,
+            left_text: &ctx.bunsetsu,
+            ends_bunsetsu: true,
+            okuri: None,
+        };
+        let history = self.history();
+        let lat = Lattice::build(&self.dict, &history, &input, |node| {
+            node.surface == text[text_at[node.start]..text_at[node.end]]
+        });
+        let path = lat
+            .best_path(&self.dict, ctx.rid)
+            .expect("unknown nodes leave no position without a path");
+        let nodes = &lat.nodes;
+        let mut joins =
+            !ctx.bunsetsu.is_empty() && !self.dict.is_boundary(ctx.rid, nodes[path[0]].lid);
+        let mut last_start = 0;
+        for pair in path.windows(2) {
+            if self
+                .dict
+                .is_boundary(nodes[pair[0]].rid, nodes[pair[1]].lid)
+            {
+                joins = false;
+                last_start = nodes[pair[1]].start;
+            }
+        }
+        let rid = nodes[*path.last().unwrap()].rid;
+        if joins {
+            ctx.bunsetsu.push_str(text);
+        } else {
+            ctx.bunsetsu = text[text_at[last_start]..].to_string();
+        }
+        ctx.rid = rid;
     }
 
     pub fn save_history(&self) -> std::io::Result<()> {

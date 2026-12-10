@@ -30,7 +30,7 @@ private let noReplacement = NSRange(location: NSNotFound, length: 0)
 /// One controller per client text field, each with its own session.
 @objc(SokkiInputController)
 final class SokkiInputController: IMKInputController {
-    private lazy var session = engine.map { SokkiSession(engine: $0, text: ClientText(self)) }
+    private let session = engine.map { SokkiSession(engine: $0) }
     /// Whether this controller left marked text in the client.
     private var hasMarkedText = false
     /// The mode the input source menu shows, as far as this controller knows.
@@ -71,6 +71,7 @@ final class SokkiInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         guard let session else { return }
+        session.resetContext()
         if let mode = selectedMode(), mode != session.mode() {
             _ = session.setMode(mode: mode)
         }

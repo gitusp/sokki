@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::config::{Config, ConfigError, Paths};
-use crate::convert::{Converter, History};
+use crate::convert::{Context, Converter, History};
 use crate::dict::SystemDict;
 use crate::kana::KanaTable;
 use crate::key::KeyEvent;
@@ -79,52 +79,27 @@ pub struct Response {
     pub commit: String,
 }
 
-/// The client's text around the preedit.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Surroundings {
-    /// Text up to the start of the preedit.
-    pub before: String,
-    /// Text from the end of the preedit.
-    pub after: String,
-}
-
-/// The text field a session types into, as the frontend reads it from the client.
-pub trait SurroundingText: Send {
-    /// The text around the preedit, the preedit itself left out. `None` when the client does
-    /// not give its text, which converts like an empty text field.
-    ///
-    /// The session calls this when a conversion starts, as ▽ turns into ▼. Resizing bunsetsu
-    /// and moving the focus within that ▼ keep what it returned.
-    fn read(&self) -> Option<Surroundings>;
-}
-
-impl<F: Fn() -> Option<Surroundings> + Send> SurroundingText for F {
-    fn read(&self) -> Option<Surroundings> {
-        self()
-    }
-}
-
 /// Input state for one text field.
 pub struct Session {
     engine: Arc<Engine>,
-    text: Box<dyn SurroundingText>,
     mode: InputMode,
     state: State,
+    context: Context,
 }
 
 impl Session {
-    pub fn new(engine: Arc<Engine>, text: Box<dyn SurroundingText>) -> Self {
+    pub fn new(engine: Arc<Engine>) -> Self {
         Session {
             engine,
-            text,
             mode: InputMode::default(),
             state: State::default(),
+            context: Context::default(),
         }
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) -> Response {
         let state = std::mem::take(&mut self.state);
-        let mut step = Step::new(&self.engine, &*self.text, &mut self.mode);
+        let mut step = Step::new(&self.engine, &mut self.mode, &mut self.context);
         self.state = step.key(state, ev);
         step.out
     }
@@ -149,8 +124,14 @@ impl Session {
     /// Commits whatever is being composed, as when the text field loses focus.
     pub fn flush(&mut self) -> Response {
         let state = std::mem::take(&mut self.state);
-        let mut step = Step::new(&self.engine, &*self.text, &mut self.mode);
+        let mut step = Step::new(&self.engine, &mut self.mode, &mut self.context);
         step.flush(state);
         step.out
+    }
+
+    /// Forgets the left context. The frontend calls it when the IME becomes active, since the
+    /// caret may have moved since the last commit.
+    pub fn reset_context(&mut self) {
+        self.context.reset();
     }
 }

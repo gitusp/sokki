@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
@@ -59,57 +58,35 @@ fn char_key(text: &str) -> KeyEvent {
     key(Key::Char { text: text.into() })
 }
 
-/// A client text field with fixed text that counts how often the session reads it.
-struct Field {
-    around: Option<Surroundings>,
-    reads: Arc<AtomicUsize>,
-}
-
-impl SurroundingText for Field {
-    fn read(&self) -> Option<Surroundings> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
-        self.around.clone()
-    }
-}
-
-fn no_text() -> Box<dyn SurroundingText> {
-    Box::new(Field {
-        around: None,
-        reads: Arc::default(),
-    })
-}
-
 #[test]
-fn the_session_reads_the_client_text_when_a_conversion_starts() {
-    let dirs = Dirs::new("surroundings", true);
-    let engine = Arc::new(dirs.engine().unwrap());
-    let convert = |around: Option<Surroundings>| {
-        let reads = Arc::default();
-        let field = Field {
-            around,
-            reads: Arc::clone(&reads),
-        };
-        let session = SokkiSession::new(Arc::clone(&engine), Box::new(field));
+fn the_committed_text_reaches_the_next_conversion_until_reset() {
+    let dirs = Dirs::new("context", true);
+    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
+    let convert_uri = || {
         for c in ["U", "r", "i"] {
             session.handle_key(char_key(c));
         }
-        assert_eq!(reads.load(Ordering::Relaxed), 0);
         session.handle_key(key(Key::Space));
-        assert_eq!(reads.load(Ordering::Relaxed), 1);
-        session.view().preedit[1].text.clone()
+        let top = session.view().preedit[1].text.clone();
+        session.handle_key(key(Key::Escape));
+        session.handle_key(key(Key::Escape));
+        top
     };
-    assert_eq!(convert(None), "瓜");
-    let before = Surroundings {
-        before: "絵を".into(),
-        after: String::new(),
-    };
-    assert_eq!(convert(Some(before)), "売り");
+    session.handle_key(char_key("E"));
+    session.handle_key(key(Key::Space));
+    session.handle_key(key(Key::Enter));
+    for c in ["w", "o"] {
+        session.handle_key(char_key(c));
+    }
+    assert_eq!(convert_uri(), "売り");
+    session.reset_context();
+    assert_eq!(convert_uri(), "瓜");
 }
 
 #[test]
 fn keys_round_trip_to_a_commit() {
     let dirs = Dirs::new("commit", true);
-    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()), no_text());
+    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
     for c in ["K", "a", "K"] {
         assert!(session.handle_key(char_key(c)).handled);
     }
@@ -131,7 +108,7 @@ fn keys_round_trip_to_a_commit() {
 #[test]
 fn the_candidate_window_reports_its_page() {
     let dirs = Dirs::new("window", true);
-    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()), no_text());
+    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
     for c in ["K", "a", "k", "u"] {
         session.handle_key(char_key(c));
     }
@@ -148,7 +125,7 @@ fn the_candidate_window_reports_its_page() {
 #[test]
 fn modes_cross_the_boundary_both_ways() {
     let dirs = Dirs::new("modes", true);
-    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()), no_text());
+    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
     for mode in [
         InputMode::Katakana,
         InputMode::HankakuKatakana,
@@ -167,7 +144,7 @@ fn modes_cross_the_boundary_both_ways() {
 #[test]
 fn set_mode_commits_the_composition() {
     let dirs = Dirs::new("setmode", true);
-    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()), no_text());
+    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
     for c in ["K", "a"] {
         session.handle_key(char_key(c));
     }
@@ -178,7 +155,7 @@ fn set_mode_commits_the_composition() {
 #[test]
 fn a_char_key_must_be_one_scalar_value() {
     let dirs = Dirs::new("scalar", true);
-    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()), no_text());
+    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
     for text in ["", "ka", "か\u{3099}"] {
         assert!(!session.handle_key(char_key(text)).handled, "{text:?}");
     }
@@ -195,7 +172,7 @@ fn a_missing_dictionary_is_a_dictionary_error() {
 fn save_history_writes_the_file() {
     let dirs = Dirs::new("history", true);
     let engine = Arc::new(dirs.engine().unwrap());
-    let session = SokkiSession::new(Arc::clone(&engine), no_text());
+    let session = SokkiSession::new(Arc::clone(&engine));
     for c in ["K", "a", "K", "u"] {
         session.handle_key(char_key(c));
     }

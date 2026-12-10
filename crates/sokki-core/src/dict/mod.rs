@@ -25,16 +25,13 @@ pub type PosId = u16;
 // matrix:    i16 connection costs, rid-major
 // boundary:  one bit per (rid, lid), rid-major, set when segmenter.def puts a boundary there
 // penalties: (prefix u16, suffix u16) per POS id, from boundary.def
-// surface index: fst::Map from surface to (first << 16 | count) into the surface entries
-// surface entries: u32 entry numbers, the cheapest entry for each (surface, lid, rid),
-//                  sorted by surface, then cost
 // abbrev index: fst::Map from an SKK-JISYO.L key to (first << 16 | count) into the abbrev
 //               entries
 // abbrev entries: ABBREV_LEN-byte records (surface offset u32, surface length u32), one per
 //                 candidate, in SKK-JISYO.L's order. The surfaces are in the surfaces section.
 const MAGIC: &[u8; 8] = b"SOKKIDIC";
-const VERSION: u32 = 3;
-const SECTIONS: usize = 10;
+const VERSION: u32 = 4;
+const SECTIONS: usize = 8;
 const HEADER_LEN: usize = 24 + SECTIONS * 16;
 const ENTRY_LEN: usize = 12;
 const ABBREV_LEN: usize = 8;
@@ -47,22 +44,14 @@ enum Section {
     Matrix,
     Boundary,
     Penalties,
-    SurfaceIndex,
-    SurfaceEntries,
     AbbrevIndex,
     AbbrevEntries,
 }
 
 /// The compiled system dictionary (`system.dict`), memory-mapped.
-///
-/// One file holds the reading index, entries, surfaces, the connection matrix, the bunsetsu
-/// boundary table, the prefix and suffix penalties, and the surface index, all derived from
-/// Mozc's OSS data, and the abbrev index from SKK-JISYO.L.
 pub struct SystemDict {
     bytes: Arc<Bytes>,
     index: fst::raw::Fst<SectionBytes>,
-    surface_index: fst::raw::Fst<SectionBytes>,
-    surface_entries: Range<usize>,
     abbrev_index: fst::raw::Fst<SectionBytes>,
     abbrev_entries: Range<usize>,
     entries: Range<usize>,
@@ -258,8 +247,6 @@ impl SystemDict {
         let matrix = section(Section::Matrix)?;
         let boundary = section(Section::Boundary)?;
         let penalties = section(Section::Penalties)?;
-        let surface_index = section(Section::SurfaceIndex)?;
-        let surface_entries = section(Section::SurfaceEntries)?;
         let abbrev_index = section(Section::AbbrevIndex)?;
         let abbrev_entries = section(Section::AbbrevEntries)?;
         let cells = pos_count * pos_count;
@@ -270,7 +257,6 @@ impl SystemDict {
             || matrix.len() != cells * 2
             || boundary.len() != cells.div_ceil(8)
             || penalties.len() != pos_count * 4
-            || surface_entries.len() % 4 != 0
             || abbrev_entries.len() % ABBREV_LEN != 0
         {
             return Err(DictError::BadFormat);
@@ -284,13 +270,10 @@ impl SystemDict {
             .map_err(|_| DictError::BadFormat)
         };
         let index = fst(index)?;
-        let surface_index = fst(surface_index)?;
         let abbrev_index = fst(abbrev_index)?;
         Ok(SystemDict {
             bytes,
             index,
-            surface_index,
-            surface_entries,
             abbrev_index,
             abbrev_entries,
             entries,
@@ -340,18 +323,6 @@ impl SystemDict {
                 .filter_map(|k| self.entry(k))
                 .for_each(|e| f(rest, e));
         }
-    }
-
-    /// Calls `f(end, entry)` for every entry whose surface is a prefix of `text`, where `end`
-    /// is the byte length of that surface. Of the entries that share a surface, a left id, and
-    /// a right id, only the cheapest is visited.
-    pub fn for_each_surface_prefix<'a>(&'a self, text: &str, mut f: impl FnMut(usize, Entry<'a>)) {
-        let numbers = &self.data()[self.surface_entries.clone()];
-        for_each_key_prefix(&self.surface_index, text, |end, run| {
-            run.filter_map(|i| numbers.get(i * 4..i * 4 + 4))
-                .filter_map(|n| self.entry(u32_at(n, 0) as usize))
-                .for_each(|e| f(end, e));
-        });
     }
 
     /// The SKK-JISYO.L candidates for the abbrev key `key`, in the dictionary's order. Empty

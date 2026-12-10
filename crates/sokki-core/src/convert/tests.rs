@@ -8,7 +8,6 @@ fn request<'a>(reading: &'a str, left: Left<'a>) -> Request<'a> {
         first_end: None,
         okuri: None,
         left,
-        right: EOS,
     }
 }
 
@@ -37,22 +36,14 @@ fn find<'a>(segment: &'a Segment, surface: &str) -> &'a Candidate {
         .unwrap_or_else(|| panic!("{surface} is a candidate in {:?}", surfaces(segment)))
 }
 
-/// Converts `reading` as one bunsetsu after `left`, commits `surface` for it, and returns it.
-fn choose(
-    conv: &Converter,
-    left: Left,
-    reading: &str,
-    okuri: Option<usize>,
-    surface: &str,
-) -> Candidate {
+fn choose(conv: &Converter, ctx: &mut Context, reading: &str, okuri: Option<usize>, surface: &str) {
     let segments = conv.convert(&Request {
         okuri,
-        ..request(reading, left)
+        ..request(reading, ctx.left())
     });
     assert_eq!(segments.len(), 1, "{reading} is one bunsetsu");
     let chosen = find(&segments[0], surface).clone();
-    conv.commit(left.text, &[(reading, &chosen)]);
-    chosen
+    conv.commit(ctx, &[(reading, &chosen)]);
 }
 
 fn top(conv: &Converter, left: Left, reading: &str, okuri: Option<usize>) -> String {
@@ -187,7 +178,8 @@ fn a_span_the_user_sized_comes_back_whole_next_time() {
         first_end: Some(7),
         ..request("がっこうにいく", START)
     });
-    conv.commit("", &[("がっこうにいく", &sized[0].candidates[0])]);
+    let chosen = [("がっこうにいく", &sized[0].candidates[0])];
+    conv.commit(&mut Context::default(), &chosen);
     let next = conv.convert(&request("がっこうにいく", START));
     assert_eq!(tops(&next), [(0, 7, "学校に行く")]);
 }
@@ -293,10 +285,12 @@ fn a_bunsetsu_over_the_whole_reading_drops_the_reading_in_kana_for_a_word() {
 #[test]
 fn choosing_a_lower_candidate_puts_it_first_next_time() {
     let conv = mini_converter();
+    let mut ctx = Context::default();
     assert_eq!(top(&conv, START, "かんじ", None), "感じ");
-    choose(&conv, START, "かんじ", None, "漢字");
+    choose(&conv, &mut ctx, "かんじ", None, "漢字");
+    ctx.reset();
     assert_eq!(top(&conv, START, "かんじ", None), "漢字");
-    choose(&conv, START, "かんじ", None, "幹事");
+    choose(&conv, &mut ctx, "かんじ", None, "幹事");
     let list = conv.convert(&request("かんじ", START));
     assert_eq!(
         &surfaces(&list[0])[..2],
@@ -308,13 +302,24 @@ fn choosing_a_lower_candidate_puts_it_first_next_time() {
 #[test]
 fn the_same_reading_learns_a_different_choice_after_each_left_bunsetsu() {
     let conv = mini_converter();
-    let picture = choose(&conv, START, "えを", None, "絵を");
-    choose(&conv, picture.as_left(), "かく", Some(1), "描く");
-    let letter = choose(&conv, START, "てがみを", None, "手紙を");
-    choose(&conv, letter.as_left(), "かく", Some(1), "書く");
+    let mut ctx = Context::default();
+    choose(&conv, &mut ctx, "え", None, "絵");
+    conv.commit_direct(&mut ctx, "を");
+    choose(&conv, &mut ctx, "かく", Some(1), "描く");
+    ctx.reset();
+    choose(&conv, &mut ctx, "てがみ", None, "手紙");
+    conv.commit_direct(&mut ctx, "を");
+    choose(&conv, &mut ctx, "かく", Some(1), "書く");
 
-    assert_eq!(top(&conv, picture.as_left(), "かく", Some(1)), "描く");
-    assert_eq!(top(&conv, letter.as_left(), "かく", Some(1)), "書く");
+    let mut after_picture = Context::default();
+    choose(&conv, &mut after_picture, "え", None, "絵");
+    conv.commit_direct(&mut after_picture, "を");
+    assert_eq!(top(&conv, after_picture.left(), "かく", Some(1)), "描く");
+    let mut after_letter = Context::default();
+    choose(&conv, &mut after_letter, "てがみ", None, "手紙");
+    conv.commit_direct(&mut after_letter, "を");
+    assert_eq!(top(&conv, after_letter.left(), "かく", Some(1)), "書く");
+
     assert_eq!(top(&conv, START, "えをかく", None), "絵を描く");
     assert_eq!(top(&conv, START, "てがみをかく", None), "手紙を書く");
 }
@@ -327,8 +332,9 @@ fn each_committed_bunsetsu_is_the_left_bunsetsu_of_the_next() {
         panic!("えをかく is two bunsetsu: {:?}", tops(&segments));
     };
     let picture = &picture.candidates[0];
-    conv.commit("", &[("えを", picture), ("かく", find(verb, "描く"))]);
-    choose(&conv, START, "かく", Some(1), "書く");
+    let chosen = [("えを", picture), ("かく", find(verb, "描く"))];
+    conv.commit(&mut Context::default(), &chosen);
+    choose(&conv, &mut Context::default(), "かく", Some(1), "書く");
     assert_eq!(top(&conv, picture.as_left(), "かく", Some(1)), "描く");
 }
 
@@ -337,17 +343,18 @@ fn learning_survives_a_save_and_load() {
     let dir = TempDir::new();
     let path = dir.path().join("sub").join("history.tsv");
     let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
-    let left = Left {
-        text: "tab\tand\nline",
-        rid: 0,
-    };
-    choose(&conv, left, "かく", Some(1), "描く");
-    choose(&conv, START, "かく", Some(1), "欠く");
+    let left = "tab\tand\nline";
+    let mut ctx = Context::default();
+    conv.commit_direct(&mut ctx, left);
+    choose(&conv, &mut ctx, "かく", Some(1), "描く");
+    choose(&conv, &mut Context::default(), "かく", Some(1), "欠く");
     conv.save_history().unwrap();
 
     let loaded = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
     assert_eq!(top(&loaded, START, "かく", Some(1)), "欠く");
-    assert_eq!(top(&loaded, left, "かく", Some(1)), "描く");
+    let mut after = Context::default();
+    loaded.commit_direct(&mut after, left);
+    assert_eq!(top(&loaded, after.left(), "かく", Some(1)), "描く");
 }
 
 #[test]
@@ -375,73 +382,72 @@ fn the_oldest_learning_goes_first_past_the_cap() {
     assert!(history.unigram_used("よみ10", "x").is_some());
 }
 
-fn top_in(conv: &Converter, ctx: &Context, reading: &str) -> String {
-    let segments = conv.convert(&Request {
-        right: &ctx.right,
-        ..request(reading, ctx.left())
-    });
-    segments
-        .iter()
-        .map(|s| s.candidates[0].surface.as_str())
-        .collect()
+#[test]
+fn committing_moves_the_context_to_the_last_bunsetsu() {
+    let conv = mini_converter();
+    let mut ctx = Context::default();
+    let segments = conv.convert(&request("わたしのなまえ", START));
+    let chosen: Vec<(&str, &Candidate)> = vec![
+        ("わたしの", &segments[0].candidates[0]),
+        ("なまえ", &segments[1].candidates[0]),
+    ];
+    conv.commit(&mut ctx, &chosen);
+    assert_eq!(ctx.left(), segments[1].candidates[0].as_left());
 }
 
 #[test]
-fn the_left_context_is_the_last_bunsetsu_of_the_text_before() {
+fn kana_typed_directly_joins_the_bunsetsu_it_attaches_to() {
     let conv = mini_converter();
-    let ctx = conv.context("私の絵を", "");
-    let picture = conv.convert(&request("えを", START));
-    assert_eq!(ctx.left(), find(&picture[0], "絵を").as_left());
-    assert_eq!(ctx.right, EOS);
+    let mut ctx = Context::default();
+    choose(&conv, &mut ctx, "え", None, "絵");
+    conv.commit_direct(&mut ctx, "を");
+    assert_eq!(ctx.left().text, "絵を");
+
+    choose(&conv, &mut ctx, "え", None, "絵");
+    conv.commit_direct(&mut ctx, "いく");
+    assert_eq!(ctx.left().text, "いく", "a verb starts a new bunsetsu");
+
+    conv.commit_direct(&mut ctx, "abc");
+    assert_eq!(
+        ctx.left(),
+        Left {
+            text: "abc",
+            rid: 0
+        }
+    );
+
+    conv.commit_direct(&mut ctx, "");
+    assert_eq!(ctx.left().text, "abc");
 }
 
 #[test]
-fn a_reading_that_goes_on_into_the_text_after_it_converts_as_such() {
+fn katakana_typed_directly_keeps_its_own_surface() {
     let conv = mini_converter();
-    assert_eq!(top_in(&conv, &conv.context("", "た"), "おもっ"), "思っ");
-}
-
-#[test]
-fn whitespace_ends_the_context() {
-    let conv = mini_converter();
-    assert_eq!(conv.context("私の絵を\n", " を"), Context::default());
-    assert_eq!(conv.context("", ""), Context::default());
-    assert_eq!(conv.context("私の 絵を", "").left_bunsetsu, "絵を");
+    let mut ctx = Context::default();
+    conv.commit_direct(&mut ctx, "テ");
+    assert_eq!(ctx.left().text, "テ");
 }
 
 #[test]
 fn the_left_word_can_change_the_best_candidate() {
     let conv = mini_converter();
-    assert_eq!(top_in(&conv, &Context::default(), "うり"), "瓜");
-    assert_eq!(top_in(&conv, &conv.context("絵を", ""), "うり"), "売り");
-}
-
-#[test]
-fn the_right_word_can_change_the_best_candidate() {
-    let conv = mini_converter();
-    assert_eq!(top_in(&conv, &Context::default(), "かき"), "下記");
-    assert_eq!(top_in(&conv, &conv.context("", "ます"), "かき"), "書き");
-}
-
-#[test]
-fn the_reading_picks_how_an_ambiguous_right_word_reads() {
-    let conv = mini_converter();
-    assert_eq!(top_in(&conv, &Context::default(), "せいかく"), "正確");
+    let picture = conv.convert(&request("えを", START));
+    assert_eq!(top(&conv, START, "うり", None), "瓜");
     assert_eq!(
-        top_in(&conv, &conv.context("", "が"), "せいかく"),
-        "性格",
-        "が after a noun is a case particle, not the conjunctive particle after 書く"
+        top(&conv, find(&picture[0], "絵を").as_left(), "うり", None),
+        "売り"
     );
 }
 
 #[test]
 fn a_word_over_the_whole_bunsetsu_comes_before_a_shorter_word_and_a_particle() {
     let conv = mini_converter();
-    assert_eq!(top_in(&conv, &Context::default(), "なに"), "何");
+    let kono = &conv.convert(&request("この", START))[0].hiragana;
+    assert_eq!(top(&conv, START, "なに", None), "何");
     assert_eq!(
-        top_in(&conv, &conv.context("この", ""), "なに"),
+        top(&conv, kono.as_left(), "なに", None),
         "何",
         "名に is a cheaper path after この"
     );
-    assert_eq!(top_in(&conv, &Context::default(), "この"), "此の");
+    assert_eq!(top(&conv, START, "この", None), "此の");
 }
