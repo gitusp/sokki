@@ -86,6 +86,10 @@ pub struct Config {
     /// Keys that pick from the candidate window, `123456789` by default. Their count is the
     /// number of candidates on a page.
     pub candidate_labels: CandidateLabels,
+    /// Characters that convert the kana `▽` as soon as the kana table puts one at the end of
+    /// the reading with some reading before it, as `、` or `。`. The character follows the
+    /// conversion and is not part of the reading. Empty by default, which turns this off.
+    pub convert_triggers: String,
     /// The bindings in `keymap.toml` with the file's `[keymap.<context>]` tables over them.
     pub keymap: Keymap,
 }
@@ -96,6 +100,7 @@ pub struct Config {
 struct ConfigFile {
     kana_rule: String,
     candidate_labels: CandidateLabels,
+    convert_triggers: String,
     keymap: keymap::Tables,
 }
 
@@ -104,6 +109,7 @@ impl Default for ConfigFile {
         ConfigFile {
             kana_rule: "kana-rule.conf".into(),
             candidate_labels: CandidateLabels::default(),
+            convert_triggers: String::new(),
             keymap: keymap::Tables::new(),
         }
     }
@@ -115,6 +121,7 @@ impl Default for Config {
         Config {
             kana_rule: file.kana_rule,
             candidate_labels: file.candidate_labels,
+            convert_triggers: file.convert_triggers,
             keymap: Keymap::default(),
         }
     }
@@ -144,6 +151,7 @@ impl Config {
         Ok(Config {
             kana_rule: file.kana_rule,
             candidate_labels: file.candidate_labels,
+            convert_triggers: file.convert_triggers,
             keymap,
         })
     }
@@ -226,6 +234,16 @@ mod tests {
         let table = config.load_kana_table(&paths).unwrap();
         assert_eq!(table.get("ka").unwrap().hira, "カ");
         assert!(table.get("ki").is_none());
+    }
+
+    #[test]
+    fn convert_triggers_are_off_unless_the_file_names_them() {
+        assert_eq!(Config::default().convert_triggers, "");
+        let paths = config_dir_with(
+            "triggers",
+            &[("config.toml", "convert_triggers = \"、。\"\n")],
+        );
+        assert_eq!(Config::load(&paths).unwrap().convert_triggers, "、。");
     }
 
     #[test]

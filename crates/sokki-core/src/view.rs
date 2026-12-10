@@ -19,7 +19,8 @@ pub struct PreeditSpan {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpanStyle {
-    /// Pending romaji, the `▽` composition, and markers.
+    /// Pending romaji, the `▽` composition, markers, and the `convert_triggers` char after the
+    /// last bunsetsu.
     Input,
     /// A converted bunsetsu that does not have focus.
     Converted,

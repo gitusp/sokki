@@ -50,6 +50,7 @@ pub(super) struct Converting {
     focus: usize,
     window: bool,
     trailing_romaji: String,
+    trigger: Option<char>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -288,7 +289,7 @@ impl<'a> Step<'a> {
     fn abbrev(&mut self, mut text: String, ev: KeyEvent) -> State {
         match self.action(keymap::Context::Abbrev, ev) {
             Some(Action::Convert) => {
-                return self.start_conversion(text, Source::Abbrev, String::new());
+                return self.start_conversion(text, Source::Abbrev, String::new(), None);
             }
             Some(Action::Commit) => self.out.commit.push_str(&text),
             Some(Action::CommitZenkaku) => {
@@ -373,15 +374,25 @@ impl<'a> Step<'a> {
     }
 
     fn feed_composing(&mut self, mut c: Composing, ch: char) -> State {
+        let fed_from = c.kana.len();
         for fed in self.engine.kana.feed(&mut c.romaji, ch) {
             match fed {
                 Fed::Kana(rule) => c.push(&rule.hira),
                 Fed::Raw(raw) => c.push(raw.encode_utf8(&mut [0; 4])),
             }
         }
+        let triggers = &self.engine.config.convert_triggers;
         match c.okuri {
             Okuri::Kana(_) => self.convert(c),
-            Okuri::None | Okuri::Pending => State::Composing(c),
+            Okuri::None => match c.kana[fed_from..].chars().next_back() {
+                Some(t) if triggers.contains(t) && c.kana.len() > t.len_utf8() => {
+                    c.kana.pop();
+                    let source = Source::Kana { okuri: None };
+                    self.start_conversion(c.kana, source, c.romaji, Some(t))
+                }
+                _ => State::Composing(c),
+            },
+            Okuri::Pending => State::Composing(c),
         }
     }
 
@@ -399,7 +410,8 @@ impl<'a> Step<'a> {
             }
             Okuri::None | Okuri::Pending => None,
         };
-        self.start_conversion(reading, Source::Kana { okuri: okuri_at }, romaji)
+        let source = Source::Kana { okuri: okuri_at };
+        self.start_conversion(reading, source, romaji, None)
     }
 
     fn start_conversion(
@@ -407,13 +419,18 @@ impl<'a> Step<'a> {
         reading: String,
         source: Source,
         trailing_romaji: String,
+        trigger: Option<char>,
     ) -> State {
         if reading.is_empty() {
             return State::default();
         }
         let around = self.text.read().unwrap_or_default();
+        let after = match trigger {
+            Some(_) => "",
+            None => &around.after,
+        };
         let converter = &self.engine.converter;
-        let context = converter.context(&around.before, &around.after);
+        let context = converter.context(&around.before, after);
         let segments = match source {
             Source::Kana { okuri } => converter.convert(&Request {
                 reading: &reading,
@@ -433,6 +450,7 @@ impl<'a> Step<'a> {
             focus: 0,
             window: false,
             trailing_romaji,
+            trigger,
         })
     }
 
@@ -515,6 +533,10 @@ impl<'a> Step<'a> {
             .commit(&v.context.left_bunsetsu, &chosen);
         for (_, candidate) in chosen {
             self.out.commit.push_str(&candidate.surface);
+        }
+        if let Some(t) = v.trigger {
+            let trigger = self.form().convert(&t.to_string());
+            self.out.commit.push_str(&trigger);
         }
     }
 
@@ -773,6 +795,9 @@ impl State {
                         SpanStyle::Converted
                     };
                     spans.push(PreeditSpan { text, style });
+                }
+                if let Some(t) = v.trigger {
+                    spans.push(input(form.convert(&t.to_string())));
                 }
                 if !v.trailing_romaji.is_empty() {
                     spans.push(input(v.trailing_romaji.clone()));
