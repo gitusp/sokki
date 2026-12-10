@@ -34,8 +34,14 @@ pub struct Candidate {
 pub struct Segment {
     pub start: usize,
     pub end: usize,
-    /// Best first. Never empty: the hiragana and katakana forms of the reading are always present.
+    /// Best first, and never empty. The reading's plain hiragana and katakana appear here only
+    /// as the first candidate.
     pub candidates: Vec<Candidate>,
+    /// The reading in hiragana. It is the dictionary's word when there is one, and otherwise
+    /// takes the ids of the best path.
+    pub hiragana: Candidate,
+    /// The reading in katakana, chosen the same way as `hiragana`.
+    pub katakana: Candidate,
 }
 
 /// What precedes the text being converted: the last bunsetsu's surface and right id.
@@ -171,7 +177,7 @@ impl Converter {
             };
             let mut candidates = nbest::candidates(&lat, &self.dict, &span);
             let reading = &req.reading[at[start]..at[end]];
-            add_kana(&mut candidates, reading, self.dict.unknown_id());
+            let [hiragana, katakana] = add_kana(&mut candidates, reading, self.dict.unknown_id());
             candidates.sort_by_cached_key(|c| {
                 match (
                     history.bigram_used(left.text, reading, &c.surface),
@@ -182,10 +188,15 @@ impl Converter {
                     (None, None) => (2, Reverse(0)),
                 }
             });
+            let mut rest = candidates.split_off(1);
+            rest.retain(|c| c.surface != hiragana.surface && c.surface != katakana.surface);
+            candidates.append(&mut rest);
             segments.push(Segment {
                 start,
                 end,
                 candidates,
+                hiragana,
+                katakana,
             });
         }
         segments
@@ -216,19 +227,26 @@ fn keeps_okuri(node: &Node, okuri: usize, len: usize, okurigana: &str) -> bool {
         || (node.start < okuri && node.end == len && node.surface.ends_with(okurigana))
 }
 
-fn add_kana(candidates: &mut Vec<Candidate>, reading: &str, unknown_id: PosId) {
+/// Adds the reading's hiragana and katakana to `candidates` when they are missing, and returns
+/// both forms.
+fn add_kana(candidates: &mut Vec<Candidate>, reading: &str, unknown_id: PosId) -> [Candidate; 2] {
     let template = candidates.first().cloned().unwrap_or(Candidate {
         surface: String::new(),
         lid: unknown_id,
         rid: unknown_id,
         cost: 0,
     });
-    for surface in [reading.to_string(), chars::hira_to_kata(reading)] {
-        if candidates.iter().all(|c| c.surface != surface) {
-            candidates.push(Candidate {
-                surface,
-                ..template.clone()
-            });
+    [reading.to_string(), chars::hira_to_kata(reading)].map(|surface| {
+        match candidates.iter().find(|c| c.surface == surface) {
+            Some(found) => found.clone(),
+            None => {
+                let form = Candidate {
+                    surface,
+                    ..template.clone()
+                };
+                candidates.push(form.clone());
+                form
+            }
         }
-    }
+    })
 }

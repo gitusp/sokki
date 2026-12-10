@@ -564,6 +564,23 @@ mod converting {
     }
 
     #[test]
+    fn a_kana_form_committed_with_a_function_key_comes_first_next_time() {
+        let cases = [
+            ("Kanji<space>", "<f6>", "かんじ"),
+            ("Kanji<space>", "<f7>", "カンジ"),
+            ("KaKu", "<f7>", "カク"),
+        ];
+        for (convert, key, kana) in cases {
+            let mut s = session();
+            type_keys(&mut s, convert);
+            assert_ne!(focused_text(&s), kana);
+            assert_eq!(type_keys(&mut s, &format!("{key}<enter>")), kana);
+            type_keys(&mut s, convert);
+            assert_eq!(focused_text(&s), kana, "after {convert}");
+        }
+    }
+
+    #[test]
     fn escape_closes_the_window_then_returns_to_composing() {
         let mut s = session();
         type_keys(&mut s, "Kanji<space><space><esc>");
