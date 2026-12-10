@@ -606,24 +606,25 @@ impl Converting {
     }
 
     fn select_form(&mut self, form: Form) {
-        let segment = &self.segments[self.focus].segment;
-        let reading = self.segment_reading(segment);
-        let surface = form.convert(reading);
-        let katakana = chars::hira_to_kata(reading);
         let seg = &mut self.segments[self.focus];
-        let candidates = &mut seg.segment.candidates;
-        seg.selected = match candidates.iter().position(|c| c.surface == surface) {
+        let Segment {
+            candidates,
+            hiragana,
+            katakana,
+            ..
+        } = &mut seg.segment;
+        let chosen = match form {
+            Form::Hiragana => hiragana.clone(),
+            Form::Katakana => katakana.clone(),
+            Form::Hankaku => Candidate {
+                surface: form.convert(&hiragana.surface),
+                ..katakana.clone()
+            },
+        };
+        seg.selected = match candidates.iter().position(|c| c.surface == chosen.surface) {
             Some(i) => i,
             None => {
-                let template = candidates
-                    .iter()
-                    .find(|c| c.surface == katakana)
-                    .unwrap_or(&candidates[seg.selected]);
-                let synthesized = Candidate {
-                    surface,
-                    ..template.clone()
-                };
-                candidates.push(synthesized);
+                candidates.push(chosen);
                 candidates.len() - 1
             }
         };

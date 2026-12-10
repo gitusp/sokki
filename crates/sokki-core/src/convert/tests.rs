@@ -95,21 +95,40 @@ fn a_sentence_splits_into_bunsetsu_with_the_best_surface_first() {
 }
 
 #[test]
-fn every_segment_offers_its_hiragana_and_katakana() {
+fn only_the_best_candidate_spells_the_reading_in_kana() {
     let conv = mini_converter();
-    let reading = "わたしのなまえ";
-    for segment in conv.convert(&request(reading, START)) {
-        let kana: String = reading
-            .chars()
-            .skip(segment.start)
-            .take(segment.end - segment.start)
-            .collect();
-        let list = surfaces(&segment);
-        assert!(list.contains(&kana.as_str()), "{list:?}");
-        assert!(
-            list.contains(&crate::kana::chars::hira_to_kata(&kana).as_str()),
-            "{list:?}"
-        );
+    for reading in ["わたしのなまえ", "かんじ", "きょうはいいてんきですね"] {
+        for segment in conv.convert(&request(reading, START)) {
+            let kana: String = reading
+                .chars()
+                .skip(segment.start)
+                .take(segment.end - segment.start)
+                .collect();
+            let forms = [kana.clone(), crate::kana::chars::hira_to_kata(&kana)];
+            let rest = &surfaces(&segment)[1..];
+            assert!(
+                rest.iter().all(|s| !forms.contains(&s.to_string())),
+                "{rest:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_kana_forms_are_dictionary_words_when_the_dictionary_has_them() {
+    let conv = mini_converter();
+    let reading = "かく";
+    let mut words = Vec::new();
+    conv.dict().for_each_prefix(reading, |end, e| {
+        if end == reading.len() {
+            words.push((e.surface, e.lid, e.rid));
+        }
+    });
+    let segment = &conv.convert(&request(reading, START))[0];
+    assert_eq!(segment.candidates[0].surface, "書く");
+    for form in [&segment.hiragana, &segment.katakana] {
+        let word = (form.surface.as_str(), form.lid, form.rid);
+        assert!(words.contains(&word), "{word:?} is not in {words:?}");
     }
 }
 
