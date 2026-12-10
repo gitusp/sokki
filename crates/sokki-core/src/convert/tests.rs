@@ -230,6 +230,16 @@ fn okurigana_no_word_can_keep_is_dropped() {
 }
 
 #[test]
+fn a_word_cut_at_the_reading_end_is_a_candidate_only_with_okurigana() {
+    let conv = mini_converter();
+    assert_eq!(top(&conv, START, "おもか", Some(2)), "重か");
+    for segment in conv.convert(&request("おもか", START)) {
+        let list = surfaces(&segment);
+        assert!(!list.contains(&"重か"), "{list:?}");
+    }
+}
+
+#[test]
 fn okurigana_drops_the_reading_in_kana_when_a_word_keeps_the_okurigana() {
     let conv = mini_converter();
     assert_eq!(top(&conv, START, "いい", None), "いい");
