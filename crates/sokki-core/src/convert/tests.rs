@@ -242,7 +242,11 @@ fn a_word_cut_at_the_reading_end_is_a_candidate_only_with_okurigana() {
 #[test]
 fn okurigana_drops_the_reading_in_kana_when_a_word_keeps_the_okurigana() {
     let conv = mini_converter();
-    assert_eq!(top(&conv, START, "いい", None), "いい");
+    let sized = conv.convert(&Request {
+        first_end: Some(2),
+        ..request("いいてんき", START)
+    });
+    assert_eq!(tops(&sized), [(0, 2, "いい"), (2, 5, "天気")]);
     let segments = conv.convert(&Request {
         okuri: Some(1),
         ..request("いい", START)
@@ -258,6 +262,28 @@ fn okurigana_drops_the_reading_in_kana_when_a_word_keeps_the_okurigana() {
         okuri: Some(2),
         ..request("がっこ", START)
     });
+    assert_eq!(
+        segments.iter().map(surfaces).collect::<Vec<_>>(),
+        [["ガッコ"]]
+    );
+}
+
+#[test]
+fn a_bunsetsu_over_the_whole_reading_drops_the_reading_in_kana_for_a_word() {
+    let conv = mini_converter();
+    for (reading, word) in [("いい", "良い"), ("わた", "綿")] {
+        let segments = conv.convert(&request(reading, START));
+        assert_eq!(segments.len(), 1, "{reading} is one bunsetsu");
+        let list = surfaces(&segments[0]);
+        let katakana = crate::kana::chars::hira_to_kata(reading);
+        assert_eq!(list[0], word, "{list:?}");
+        assert!(
+            !list.contains(&reading) && !list.contains(&katakana.as_str()),
+            "{list:?}"
+        );
+    }
+
+    let segments = conv.convert(&request("がっこ", START));
     assert_eq!(
         segments.iter().map(surfaces).collect::<Vec<_>>(),
         [["ガッコ"]]
@@ -386,8 +412,8 @@ fn whitespace_ends_the_context() {
 #[test]
 fn the_left_word_can_change_the_best_candidate() {
     let conv = mini_converter();
-    assert_eq!(top_in(&conv, &Context::default(), "ね"), "音");
-    assert_eq!(top_in(&conv, &conv.context("いい天気です", ""), "ね"), "ね");
+    assert_eq!(top_in(&conv, &Context::default(), "うり"), "瓜");
+    assert_eq!(top_in(&conv, &conv.context("絵を", ""), "うり"), "売り");
 }
 
 #[test]

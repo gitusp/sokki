@@ -61,19 +61,25 @@ final class EngineTests: XCTestCase {
     /// The session reads the text through the Swift `SurroundingText` once, as ▽ turns into ▼.
     func testTheTextBeforeReachesTheConversion() throws {
         let engine = try realEngine()
-        func convertNe(_ around: Surroundings?) throws -> (String, Int) {
+        func convertUri(_ around: Surroundings?) throws -> (String, Int) {
             let text = FixedText(around)
             let session = SokkiSession(engine: engine, text: text)
-            for event in [keyDown(kVK_ANSI_N, "N", [.shift]), keyDown(kVK_ANSI_E, "e"), keyDown(kVK_Space, " ")] {
+            let events = [
+                keyDown(kVK_ANSI_U, "U", [.shift]),
+                keyDown(kVK_ANSI_R, "r"),
+                keyDown(kVK_ANSI_I, "i"),
+                keyDown(kVK_Space, " "),
+            ]
+            for event in events {
                 _ = press(session, event)
             }
             return (session.view().preedit[1].text, text.reads)
         }
-        let (alone, readsAlone) = try convertNe(nil)
-        XCTAssertEqual(alone, "音")
+        let (alone, readsAlone) = try convertUri(nil)
+        XCTAssertEqual(alone, "瓜")
         XCTAssertEqual(readsAlone, 1)
-        let (afterWeather, _) = try convertNe(Surroundings(before: "いい天気です", after: ""))
-        XCTAssertEqual(afterWeather, "ね")
+        let (afterPicture, _) = try convertUri(Surroundings(before: "絵を", after: ""))
+        XCTAssertEqual(afterPicture, "売り")
     }
 }
 

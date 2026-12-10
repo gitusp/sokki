@@ -44,8 +44,8 @@ sokki keys --trace 'Watashinonamae<space><S-left><enter>'
 `--before` と `--after` は、カーソルの前後にある文字列です。テキストフィールドの代わりに渡します。
 
 ```sh
-sokki keys --before 'いい天気です' 'Ne<space>'
-# view:   [あ] ▼[ね]
+sokki keys --before '絵を' 'Uri<space>'
+# view:   [あ] ▼[売り]
 sokki convert --after が せいかく
 # 性格
 ```

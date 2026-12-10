@@ -35,8 +35,8 @@ pub struct Segment {
     pub start: usize,
     pub end: usize,
     /// Best first, and never empty. The reading's plain hiragana and katakana appear here only
-    /// as the first candidate. In a segment that keeps okurigana, they come first only when
-    /// learned or when no other candidate exists.
+    /// as the first candidate. In a segment that keeps okurigana or spans the whole reading,
+    /// they come first only when learned or when no other candidate exists.
     pub candidates: Vec<Candidate>,
     /// The reading in hiragana. It is the dictionary's word when there is one, and otherwise
     /// takes the ids of the best path.
@@ -184,7 +184,7 @@ impl Converter {
             let mut candidates = nbest::candidates(&lat, &self.dict, &span);
             let reading = &req.reading[at[start]..at[end]];
             let [hiragana, katakana] = add_kana(&mut candidates, reading, self.dict.unknown_id());
-            if okuri.is_some_and(|o| start < o && o < end) {
+            if okuri.is_some_and(|o| start < o && o < end) || (start == 0 && end == len) {
                 candidates.sort_by_key(|c| {
                     c.surface == hiragana.surface || c.surface == katakana.surface
                 });

@@ -1179,12 +1179,12 @@ mod context {
     fn the_word_before_can_change_the_best_candidate() {
         let field = Field::default();
         let mut s = field.session();
-        type_keys(&mut s, "Ne<space>");
-        assert_eq!(focused_text(&s), "音");
+        type_keys(&mut s, "Uri<space>");
+        assert_eq!(focused_text(&s), "瓜");
         type_keys(&mut s, "<C-g><C-g>");
-        field.set(Some(("いい天気です", "")));
-        type_keys(&mut s, "Ne<space>");
-        assert_eq!(focused_text(&s), "ね");
+        field.set(Some(("絵を", "")));
+        type_keys(&mut s, "Uri<space>");
+        assert_eq!(focused_text(&s), "売り");
     }
 
     #[test]
@@ -1210,25 +1210,25 @@ mod context {
         type_keys(&mut s, "<C-g><C-g>Kaki.");
         assert_eq!(focused_text(&s), "下記");
         type_keys(&mut s, "<C-g><C-g>");
-        field.set(Some(("いい天気です", "ます")));
-        type_keys(&mut s, "Ne.");
-        assert_eq!(focused_text(&s), "ね");
+        field.set(Some(("絵を", "ます")));
+        type_keys(&mut s, "Uri.");
+        assert_eq!(focused_text(&s), "売り");
     }
 
     #[test]
     fn no_text_converts_like_an_empty_text_field() {
         let field = Field::default();
         let mut s = field.session();
-        field.set(Some(("いい天気です", "")));
-        type_keys(&mut s, "Ne<space><C-g><C-g>");
+        field.set(Some(("絵を", "")));
+        type_keys(&mut s, "Uri<space><C-g><C-g>");
         field.set(None);
-        type_keys(&mut s, "Ne<space>");
+        type_keys(&mut s, "Uri<space>");
         let without_text = s.view();
         type_keys(&mut s, "<C-g><C-g>");
         field.set(Some(("", "")));
-        type_keys(&mut s, "Ne<space>");
+        type_keys(&mut s, "Uri<space>");
         assert_eq!(without_text, s.view());
-        assert_eq!(focused_text(&s), "音");
+        assert_eq!(focused_text(&s), "瓜");
     }
 
     #[test]
