@@ -7,7 +7,7 @@ SKK の操作感で入力し、文脈を見た連文節変換で漢字にする�
 ## SKK との違い
 
 - キー操作は SKK です。大文字で変換の開始と送り仮名の位置を指定します。
-- 辞書は SKK 辞書ではなく、Mozc の OSS 辞書を使います。
+- 辞書は SKK 辞書ではなく、Mozc の OSS 辞書を使います。SKK 辞書 (SKK-JISYO.L) は abbrev の変換だけに使います。
 - 変換は文節に区切った連文節変換です。前後の文節を見て候補を選びます。
 - カーソルの前後にある文字列も見ます。変換を始めるときに、テキストフィールドから読みます。
 - 学習は文脈つきです。同じ読みでも、直前の文節によって別の候補を覚えます。「絵を」のあとの「かく」は「描く」、「手紙を」のあとは「書く」と別々に覚えます。
@@ -21,7 +21,7 @@ SKK の操作感で入力し、文脈を見た連文節変換で漢字にする�
 	cargo install --path crates/sokki-cli
 	```
 
-2. システム辞書を作ります。Mozc の辞書データを固定したコミットからダウンロードし、`~/.local/share/sokki/system.dict` (約 70 MB) に書き出します。辞書の形式が変わったときも、このコマンドで作り直します。
+2. システム辞書を作ります。Mozc の辞書データと、abbrev に使う SKK-JISYO.L を、それぞれ固定したコミットからダウンロードし、`~/.local/share/sokki/system.dict` (約 70 MB) に書き出します。辞書の形式が変わったときも、このコマンドで作り直します。
 
 	```sh
 	sokki dict build
@@ -58,9 +58,20 @@ sokki convert --after が せいかく
 | --- | --- |
 | 大文字 | ▽ を始める。▽ の中では送り仮名の開始 (`KaKu` で「書く」) |
 | `Q` | 空の ▽ を始める |
+| `/` | abbrev の ▽ を始める |
 | `q`、`C-q` | カタカナ、半角カナに切り替える。▽ ではその文字種で確定する |
 | `l`、`L`、`C-j` | ASCII モード、全角英数モード、ひらがなモードに切り替える |
 | Space | ▽ の読みを変換する |
+
+abbrev の ▽ には、英字や記号を打ったまま入力します。ローマ字にはしません。
+
+| キー | 動作 |
+| --- | --- |
+| Space | SKK-JISYO.L で変換する (`/import` で「インポート」) |
+| Enter、`C-j` | 打ったまま確定する |
+| `C-q` | 全角で確定する |
+| BS | 1 文字消す |
+| Esc、`C-g` | ▽ を捨てる |
 
 変換中 (▼) は、一般的な IME と同じキー操作です。Ctrl のキーは macOS の日本語入力に合わせています。
 
@@ -119,7 +130,7 @@ sokki dict build --data-dir /tmp/sokki-data
 sokki convert --data-dir /tmp/sokki-data --before 絵を かく
 ```
 
-テストは `crates/sokki-core/testdata/mini/` の小さな辞書を使います。この辞書は `scripts/extract_mini.py` が Mozc のデータから作ります。
+テストは `crates/sokki-core/testdata/mini/` の小さな辞書を使います。この辞書は `scripts/extract_mini.py` が Mozc のデータから作ります。abbrev の `SKK-JISYO.json` は、テストのために手で書いたものです。
 
 macOS の入力メソッドは `macos/` にあり、`crates/sokki-ffi` の UniFFI バインディングでコアを呼びます。Swift のテストは `scripts/build-macos.sh` のあとに実行します。
 
@@ -130,4 +141,4 @@ swift test --package-path macos
 
 ## ライセンス
 
-MIT です。`sokki dict build` がダウンロードする Mozc の辞書データには、Mozc と IPAdic のライセンスが適用されます。
+MIT です。`sokki dict build` がダウンロードする Mozc の辞書データには、Mozc と IPAdic のライセンスが適用されます。SKK-JISYO.L には GNU General Public License が適用されます。版は、JSON の `license` の原文で "either version 2, or (at your option) any later version" です。
