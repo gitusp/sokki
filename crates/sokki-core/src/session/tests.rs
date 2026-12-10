@@ -289,6 +289,9 @@ mod composing {
         let mut s = session();
         type_keys(&mut s, "KK");
         assert_eq!(preedit(&s), "▽っk");
+        let mut s = session();
+        type_keys(&mut s, "NK");
+        assert_eq!(preedit(&s), "▽んk");
     }
 
     #[test]
@@ -390,6 +393,16 @@ mod converting {
         assert_eq!(preedit(&s), "▼願い");
         type_keys(&mut s, "<bs>");
         assert_eq!(preedit(&s), "▽ねが*い");
+    }
+
+    #[test]
+    fn an_okuri_rule_splits_after_an_empty_reading() {
+        let table = KanaTable::parse("#!use-default\nmt,み<okuri>た\n").unwrap();
+        let mut s = session_with(table);
+        type_keys(&mut s, "MT");
+        assert_eq!(preedit(&s), "▼見た");
+        type_keys(&mut s, "<bs>");
+        assert_eq!(preedit(&s), "▽み*た");
     }
 
     #[test]

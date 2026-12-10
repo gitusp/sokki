@@ -267,9 +267,7 @@ impl<'a> Step<'a> {
             _ => match typed {
                 Some(ch) => {
                     return match self.shifted(ch) {
-                        Some(base) if !c.kana.is_empty() && matches!(c.okuri, Okuri::None) => {
-                            self.start_okuri(c, base)
-                        }
+                        Some(base) if matches!(c.okuri, Okuri::None) => self.start_okuri(c, base),
                         Some(base) => self.feed_composing(c, base),
                         None => self.feed_composing(c, ch),
                     };
@@ -365,6 +363,9 @@ impl<'a> Step<'a> {
             c.push(&rule.hira[at..]);
             c.romaji.clone_from(&rule.remain);
             return self.convert(c);
+        }
+        if c.kana.is_empty() {
+            return self.feed_composing(c, base);
         }
         if !kana.continues(&c.romaji, base) {
             self.flush_composing(&mut c);
