@@ -39,6 +39,7 @@ scripts/install-macos.sh
 - `build/Sokki.app` を LaunchServices から外す。同じバンドル ID のアプリを 1 つにするため
 - 動いている Sokki を止める。次に使うときに新しい Sokki が起動する
 - 入力ソースとして登録し、5 つの入力モードが登録されたことを確かめる
+- Sokki を起動する。macOS 27 では、選んだときにシステムが Sokki を起動できなかった (`LaunchInputMethod() status=-50`)。起動していれば、選んだときにつながる
 
 入力ソースを有効にはしません。次の手順でシステム設定から追加します。
 

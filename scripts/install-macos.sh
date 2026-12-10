@@ -10,6 +10,8 @@
 # 3. Unregisters build/Sokki.app from LaunchServices, so one app holds the bundle id.
 # 4. Stops a running Sokki, so the system starts the new one on the next key.
 # 5. Registers the app and checks that its five input modes are registered.
+# 6. Starts Sokki. On macOS 27, imklaunchagent failed to start an InputMethodKit app on demand
+#    (LaunchInputMethod() status=-50), but a running one connects when selected.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,3 +40,4 @@ pkill -f "$dest/Contents/MacOS/Sokki" || true
 
 swift scripts/macos-tis.swift register "$dest"
 swift scripts/macos-tis.swift check "$dest"
+open -g "$dest"
