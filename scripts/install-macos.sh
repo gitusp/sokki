@@ -5,8 +5,8 @@
 #
 # 1. Builds system.dict with `sokki dict build` when `sokki dict check` fails, as when it is
 #    missing or of an older format.
-# 2. Replaces the installed app, and removes a copy from ~/Library/Input Methods. On macOS 27,
-#    System Settings did not list Sokki from there.
+# 2. Replaces the installed app, and removes a copy from ~/Library/Input Methods, so that one
+#    Sokki is installed.
 # 3. Unregisters build/Sokki.app from LaunchServices, so one app holds the bundle id.
 # 4. Stops a running Sokki, so the system starts the new one on the next key.
 # 5. Registers the app and checks that its five input modes are registered.
@@ -41,3 +41,5 @@ pkill -f "$dest/Contents/MacOS/Sokki" || true
 swift scripts/macos-tis.swift register "$dest"
 swift scripts/macos-tis.swift check "$dest"
 open -g "$dest"
+echo "Sokki is running. After the first install, log out and back in, then add Sokki in"
+echo "System Settings > Keyboard > Input Sources."
