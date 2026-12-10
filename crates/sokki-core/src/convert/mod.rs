@@ -178,16 +178,7 @@ impl Converter {
             let mut candidates = nbest::candidates(&lat, &self.dict, &span);
             let reading = &req.reading[at[start]..at[end]];
             let [hiragana, katakana] = add_kana(&mut candidates, reading, self.dict.unknown_id());
-            candidates.sort_by_cached_key(|c| {
-                match (
-                    history.bigram_used(left.text, reading, &c.surface),
-                    history.unigram_used(reading, &c.surface),
-                ) {
-                    (Some(used), _) => (0, Reverse(used)),
-                    (None, Some(used)) => (1, Reverse(used)),
-                    (None, None) => (2, Reverse(0)),
-                }
-            });
+            rank(&mut candidates, &history, left.text, reading);
             let mut rest = candidates.split_off(1);
             rest.retain(|c| c.surface != hiragana.surface && c.surface != katakana.surface);
             candidates.append(&mut rest);
@@ -200,6 +191,40 @@ impl Converter {
             });
         }
         segments
+    }
+
+    /// Converts an abbrev `text` as one bunsetsu. The candidates are SKK-JISYO.L's words for
+    /// `text`, then for `text` in lowercase, then `text` as typed and in full width, ranked by
+    /// the learning history after `left`.
+    pub fn convert_abbrev(&self, text: &str, left: Left) -> Segment {
+        let lower = text.to_ascii_lowercase();
+        let full: String = text.chars().map(chars::to_zenkaku_ascii).collect();
+        let mut surfaces = self.dict.abbrev(text);
+        if lower != text {
+            surfaces.extend(self.dict.abbrev(&lower));
+        }
+        surfaces.extend([text, full.as_str()]);
+        let unknown = self.dict.unknown_id();
+        let candidate = |surface: &str| Candidate {
+            surface: surface.to_string(),
+            lid: unknown,
+            rid: unknown,
+            cost: 0,
+        };
+        let mut candidates: Vec<Candidate> = Vec::new();
+        for surface in surfaces {
+            if candidates.iter().all(|c| c.surface != surface) {
+                candidates.push(candidate(surface));
+            }
+        }
+        rank(&mut candidates, &self.history(), left.text, text);
+        Segment {
+            start: 0,
+            end: text.chars().count(),
+            candidates,
+            hiragana: candidate(text),
+            katakana: candidate(text),
+        }
     }
 
     /// Learns the chosen candidates. Each pair is a segment's reading and the candidate the user
@@ -220,6 +245,19 @@ impl Converter {
             None => Ok(()),
         }
     }
+}
+
+fn rank(candidates: &mut [Candidate], history: &History, left: &str, reading: &str) {
+    candidates.sort_by_cached_key(|c| {
+        match (
+            history.bigram_used(left, reading, &c.surface),
+            history.unigram_used(reading, &c.surface),
+        ) {
+            (Some(used), _) => (0, Reverse(used)),
+            (None, Some(used)) => (1, Reverse(used)),
+            (None, None) => (2, Reverse(0)),
+        }
+    });
 }
 
 fn keeps_okuri(node: &Node, okuri: usize, len: usize, okurigana: &str) -> bool {

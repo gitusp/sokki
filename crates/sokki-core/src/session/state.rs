@@ -8,8 +8,12 @@ use super::{Engine, InputMode, Response, SurroundingText};
 
 #[derive(Debug)]
 pub(super) enum State {
-    Idle { romaji: String },
+    Idle {
+        romaji: String,
+    },
     Composing(Composing),
+    /// SKK's abbrev `▽`: the text as typed.
+    Abbrev(String),
     Converting(Converting),
 }
 
@@ -39,13 +43,19 @@ enum Okuri {
 #[derive(Debug)]
 pub(super) struct Converting {
     reading: String,
-    okuri: Option<usize>,
+    source: Source,
     /// The client's text around the reading, read once when this conversion started.
     context: Context,
     segments: Vec<SegmentState>,
     focus: usize,
     window: bool,
     trailing_romaji: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Source {
+    Kana { okuri: Option<usize> },
+    Abbrev,
 }
 
 #[derive(Debug)]
@@ -103,6 +113,7 @@ impl<'a> Step<'a> {
             _ => match state {
                 State::Idle { romaji } => self.idle(romaji, ev),
                 State::Composing(c) => self.composing(c, ev),
+                State::Abbrev(text) => self.abbrev(text, ev),
                 State::Converting(v) => self.converting(v, ev),
             },
         }
@@ -112,6 +123,7 @@ impl<'a> Step<'a> {
         match state {
             State::Idle { mut romaji } => self.flush_romaji(&mut romaji),
             State::Composing(c) => self.commit_composing(c, self.form()),
+            State::Abbrev(text) => self.out.commit.push_str(&text),
             State::Converting(mut v) => {
                 self.commit_conversion(&v);
                 self.flush_romaji(&mut v.trailing_romaji);
@@ -175,6 +187,10 @@ impl<'a> Step<'a> {
             Some(Action::StartComposing) => {
                 self.flush_romaji(&mut romaji);
                 return State::Composing(Composing::default());
+            }
+            Some(Action::StartAbbrev) => {
+                self.flush_romaji(&mut romaji);
+                return State::Abbrev(String::new());
             }
             Some(Action::Commit) => self.flush_romaji(&mut romaji),
             Some(Action::DeleteBack) => {
@@ -269,6 +285,40 @@ impl<'a> Step<'a> {
         State::default()
     }
 
+    fn abbrev(&mut self, mut text: String, ev: KeyEvent) -> State {
+        match self.action(keymap::Context::Abbrev, ev) {
+            Some(Action::Convert) => {
+                return self.start_conversion(text, Source::Abbrev, String::new());
+            }
+            Some(Action::Commit) => self.out.commit.push_str(&text),
+            Some(Action::CommitZenkaku) => {
+                let full = text.chars().map(chars::to_zenkaku_ascii);
+                self.out.commit.extend(full);
+            }
+            Some(Action::DeleteBack) => {
+                text.pop();
+                if !text.is_empty() {
+                    return State::Abbrev(text);
+                }
+            }
+            Some(Action::Cancel) => {}
+            _ => match plain_char(ev) {
+                Some(c) => {
+                    text.push(c);
+                    return State::Abbrev(text);
+                }
+                None if matches!(ev.key, Key::Left | Key::Right | Key::Up | Key::Down) => {
+                    return State::Abbrev(text);
+                }
+                None => {
+                    self.out.commit.push_str(&text);
+                    self.pass();
+                }
+            },
+        }
+        State::default()
+    }
+
     fn converting(&mut self, mut v: Converting, ev: KeyEvent) -> State {
         let labels = &self.engine.config.candidate_labels;
         let page_size = labels.page_size();
@@ -296,9 +346,7 @@ impl<'a> Step<'a> {
                 };
             }
             Some(Action::Cancel) if v.window => v.window = false,
-            Some(Action::Cancel | Action::BackToComposing) => {
-                return State::Composing(v.into_composing());
-            }
+            Some(Action::Cancel | Action::BackToComposing) => return v.into_composing(),
             _ => {
                 self.commit_conversion(&v);
                 return self.idle(v.trailing_romaji, ev);
@@ -359,31 +407,47 @@ impl<'a> Step<'a> {
             }
             Okuri::None | Okuri::Pending => None,
         };
+        self.start_conversion(reading, Source::Kana { okuri: okuri_at }, romaji)
+    }
+
+    fn start_conversion(
+        &mut self,
+        reading: String,
+        source: Source,
+        trailing_romaji: String,
+    ) -> State {
         if reading.is_empty() {
             return State::default();
         }
         let around = self.text.read().unwrap_or_default();
-        let context = self.engine.converter.context(&around.before, &around.after);
-        let segments = self.engine.converter.convert(&Request {
-            reading: &reading,
-            from: 0,
-            first_end: None,
-            okuri: okuri_at,
-            left: context.left(),
-            right: &context.right,
-        });
+        let converter = &self.engine.converter;
+        let context = converter.context(&around.before, &around.after);
+        let segments = match source {
+            Source::Kana { okuri } => converter.convert(&Request {
+                reading: &reading,
+                from: 0,
+                first_end: None,
+                okuri,
+                left: context.left(),
+                right: &context.right,
+            }),
+            Source::Abbrev => vec![converter.convert_abbrev(&reading, context.left())],
+        };
         State::Converting(Converting {
             reading,
-            okuri: okuri_at,
+            source,
             context,
             segments: segments.into_iter().map(SegmentState::new).collect(),
             focus: 0,
             window: false,
-            trailing_romaji: romaji,
+            trailing_romaji,
         })
     }
 
     fn resize(&mut self, v: &mut Converting, delta: isize) {
+        let Source::Kana { okuri } = v.source else {
+            return;
+        };
         let len = v.reading.chars().count();
         let segment = &v.segments[v.focus].segment;
         let start = segment.start;
@@ -402,7 +466,7 @@ impl<'a> Step<'a> {
             reading: &v.reading,
             from: start,
             first_end: Some(end),
-            okuri: v.okuri,
+            okuri,
             left,
             right: &v.context.right,
         });
@@ -631,22 +695,23 @@ impl Converting {
         self.window = false;
     }
 
-    fn into_composing(self) -> Composing {
-        let (kana, okuri) = match self.okuri {
-            Some(at) => {
+    fn into_composing(self) -> State {
+        let (kana, okuri) = match self.source {
+            Source::Abbrev => return State::Abbrev(self.reading),
+            Source::Kana { okuri: Some(at) } => {
                 let stem = char_slice(&self.reading, 0, at).len();
                 (
                     self.reading[..stem].to_string(),
                     Okuri::Kana(self.reading[stem..].to_string()),
                 )
             }
-            None => (self.reading, Okuri::None),
+            Source::Kana { okuri: None } => (self.reading, Okuri::None),
         };
-        Composing {
+        State::Composing(Composing {
             kana,
             romaji: self.trailing_romaji,
             okuri,
-        }
+        })
     }
 
     fn candidate_list(&self, labels: &CandidateLabels) -> CandidateList {
@@ -694,6 +759,11 @@ impl State {
                     }
                 }
                 text.push_str(&c.romaji);
+                let cursor = text.chars().count();
+                (vec![input(text)], cursor, None)
+            }
+            State::Abbrev(text) => {
+                let text = format!("▽{text}");
                 let cursor = text.chars().count();
                 (vec![input(text)], cursor, None)
             }

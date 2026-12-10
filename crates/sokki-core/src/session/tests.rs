@@ -621,6 +621,247 @@ mod converting {
     }
 }
 
+mod abbrev {
+    use super::*;
+    use SpanStyle::{Focused, Input};
+
+    #[test]
+    fn slash_starts_an_abbrev_that_enter_commits_as_typed() {
+        let mut s = session();
+        assert_eq!(press(&mut s, "/"), handled(""));
+        assert_eq!(s.view().preedit, vec![span("▽", Input)]);
+        type_keys(&mut s, "abc");
+        let view = s.view();
+        assert_eq!(view.preedit, vec![span("▽abc", Input)]);
+        assert_eq!(view.cursor, 4);
+        assert_eq!(press(&mut s, "<enter>"), handled("abc"));
+        assert_eq!(preedit(&s), "");
+        assert_eq!(type_keys(&mut s, "a"), "あ");
+        assert_eq!(typed("/abc<C-j>"), "abc");
+    }
+
+    #[test]
+    fn uppercase_and_symbols_are_typed_as_is() {
+        let mut s = session();
+        type_keys(&mut s, "/Hello,World!/1-");
+        assert_eq!(preedit(&s), "▽Hello,World!/1-");
+        assert_eq!(type_keys(&mut s, "<enter>"), "Hello,World!/1-");
+    }
+
+    #[test]
+    fn pending_romaji_commits_first_unless_slash_continues_it() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "n/"), "ん");
+        assert_eq!(preedit(&s), "▽");
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "z/"), "・");
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn ctrl_q_commits_in_full_width() {
+        assert_eq!(typed("/abc<C-q>"), "ａｂｃ");
+        assert_eq!(typed("/A-1!<C-q>"), "Ａ－１！");
+    }
+
+    #[test]
+    fn backspace_deletes_back_to_idle() {
+        let mut s = session();
+        type_keys(&mut s, "/ab<bs>");
+        assert_eq!(preedit(&s), "▽a");
+        assert_eq!(press(&mut s, "<bs>"), handled(""));
+        assert_eq!(preedit(&s), "");
+        assert_eq!(type_keys(&mut s, "a"), "あ");
+    }
+
+    #[test]
+    fn escape_and_ctrl_g_discard() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "/abc<esc>"), "");
+        assert_eq!(preedit(&s), "");
+        assert_eq!(type_keys(&mut s, "/abc<C-g>a"), "あ");
+    }
+
+    #[test]
+    fn arrows_do_nothing_and_other_keys_commit_and_pass() {
+        let mut s = session();
+        type_keys(&mut s, "/abc");
+        for key in ["<left>", "<right>", "<up>", "<down>", "<S-left>"] {
+            assert_eq!(press(&mut s, key), handled(""));
+        }
+        assert_eq!(preedit(&s), "▽abc");
+        let r = press(&mut s, "<tab>");
+        assert_eq!((r.handled, r.commit.as_str()), (false, "abc"));
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn space_with_nothing_to_convert_returns_to_idle() {
+        let mut s = session();
+        assert_eq!(press(&mut s, "/"), handled(""));
+        assert_eq!(press(&mut s, "<space>"), handled(""));
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn katakana_mode_types_and_commits_ascii() {
+        let mut s = session();
+        type_keys(&mut s, "q/abc");
+        assert_eq!(preedit(&s), "▽abc");
+        assert_eq!(type_keys(&mut s, "<enter>"), "abc");
+        assert_eq!(s.mode(), InputMode::Katakana);
+        assert_eq!(type_keys(&mut s, "a"), "ア");
+    }
+
+    #[test]
+    fn flush_and_set_mode_commit_as_typed() {
+        let mut s = session();
+        type_keys(&mut s, "/abc");
+        assert_eq!(s.flush(), handled("abc"));
+        assert_eq!(preedit(&s), "");
+        type_keys(&mut s, "/def");
+        assert_eq!(s.set_mode(InputMode::Katakana).commit, "def");
+        assert_eq!(s.mode(), InputMode::Katakana);
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn space_converts_with_skk_jisyo() {
+        let mut s = session();
+        type_keys(&mut s, "/import<space>");
+        let view = s.view();
+        assert_eq!(
+            view.preedit,
+            vec![span("▼", Input), span("インポート", Focused)]
+        );
+        assert_eq!(view.cursor, 6);
+        assert_eq!(view.candidates, None);
+        assert_eq!(type_keys(&mut s, "<enter>"), "インポート");
+        assert_eq!(preedit(&s), "");
+    }
+
+    #[test]
+    fn the_window_lists_jisyo_words_then_the_text_as_typed_and_in_full_width() {
+        let mut s = session();
+        type_keys(&mut s, "/interface<space><space>");
+        let list = s.view().candidates.expect("the window opens");
+        assert_eq!(
+            list.items,
+            [
+                "インターフェース",
+                "インタフェース",
+                "界面",
+                "interface",
+                "ｉｎｔｅｒｆａｃｅ"
+            ]
+        );
+        assert_eq!(list.selected, 1);
+    }
+
+    #[test]
+    fn a_text_with_no_entry_converts_to_itself() {
+        let mut s = session();
+        type_keys(&mut s, "/rust<space>");
+        assert_eq!(preedit(&s), "▼rust");
+        type_keys(&mut s, "<space>");
+        assert_eq!(s.view().candidates.unwrap().items, ["rust", "ｒｕｓｔ"]);
+    }
+
+    #[test]
+    fn a_capitalized_text_finds_its_own_key_then_the_lowercase_one() {
+        let mut s = session();
+        type_keys(&mut s, "/Import<space>");
+        assert_eq!(focused_text(&s), "インポート");
+        let mut s = session();
+        type_keys(&mut s, "/Windows<space><space>");
+        assert_eq!(
+            s.view().candidates.unwrap().items,
+            [
+                "ウィンドウズ",
+                "ウインドウズ",
+                "windows",
+                "Windows",
+                "Ｗｉｎｄｏｗｓ"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_picked_candidate_comes_first_next_time() {
+        let cases = [
+            ("/interface<space>", "<space><space>3", "界面"),
+            ("/rust<space>", "<space>", "ｒｕｓｔ"),
+        ];
+        for (convert, keys, picked) in cases {
+            let mut s = session();
+            type_keys(&mut s, convert);
+            assert_ne!(focused_text(&s), picked);
+            assert_eq!(type_keys(&mut s, &format!("{keys}<enter>")), picked);
+            type_keys(&mut s, convert);
+            assert_eq!(focused_text(&s), picked, "after {convert}");
+        }
+        let mut s = session();
+        type_keys(&mut s, "/rust<space><space><enter>/rust<space><space>");
+        assert_eq!(s.view().candidates.unwrap().items, ["ｒｕｓｔ", "rust"]);
+    }
+
+    #[test]
+    fn backspace_and_escape_return_to_the_abbrev() {
+        let mut s = session();
+        type_keys(&mut s, "/import<space><bs>");
+        assert_eq!(preedit(&s), "▽import");
+        type_keys(&mut s, "<space><space><esc>");
+        assert_eq!(s.view().candidates, None);
+        assert!(preedit(&s).starts_with('▼'));
+        type_keys(&mut s, "<C-g>");
+        assert_eq!(preedit(&s), "▽import");
+        assert_eq!(type_keys(&mut s, "s<enter>"), "imports");
+    }
+
+    #[test]
+    fn resize_keys_do_nothing() {
+        let mut s = session();
+        type_keys(&mut s, "/import<space>");
+        let before = s.view();
+        for key in ["<S-left>", "<S-right>", "<C-i>", "<C-o>"] {
+            assert_eq!(press(&mut s, key), handled(""));
+            assert_eq!(s.view(), before, "after {key}");
+        }
+    }
+
+    #[test]
+    fn function_keys_pick_the_text_as_typed() {
+        for key in ["<f6>", "<f7>", "<f8>"] {
+            let mut s = session();
+            type_keys(&mut s, &format!("/import<space>{key}"));
+            assert_eq!(focused_text(&s), "import", "after {key}");
+        }
+    }
+
+    #[test]
+    fn typing_commits_implicitly() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "/import<space>."), "インポート。");
+        assert_eq!(type_keys(&mut s, "/import<space>/io"), "インポート");
+        assert_eq!(preedit(&s), "▽io");
+    }
+
+    #[test]
+    fn keymap_tables_rebind_abbrev_keys() {
+        let mut s = session_with_config(
+            "[keymap.idle]\nstart_abbrev = [\"@\"]\n\n\
+             [keymap.abbrev]\ncommit = [\"C-j\"]\ncommit_zenkaku = [\"enter\"]\n",
+        );
+        assert_eq!(type_keys(&mut s, "@abc<enter>"), "ａｂｃ");
+        assert_eq!(type_keys(&mut s, "@abc<C-j>"), "abc");
+        assert_eq!(type_keys(&mut s, "/"), "/");
+        assert_eq!(preedit(&s), "");
+        type_keys(&mut s, "@abc");
+        let r = press(&mut s, "<C-q>");
+        assert_eq!((r.handled, r.commit.as_str()), (false, "abc"));
+    }
+}
+
 mod keymap {
     use super::*;
 
