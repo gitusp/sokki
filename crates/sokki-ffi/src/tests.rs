@@ -90,7 +90,7 @@ fn the_session_reads_the_client_text_when_a_conversion_starts() {
             reads: Arc::clone(&reads),
         };
         let session = SokkiSession::new(Arc::clone(&engine), Box::new(field));
-        for c in ["N", "e"] {
+        for c in ["U", "r", "i"] {
             session.handle_key(char_key(c));
         }
         assert_eq!(reads.load(Ordering::Relaxed), 0);
@@ -98,12 +98,12 @@ fn the_session_reads_the_client_text_when_a_conversion_starts() {
         assert_eq!(reads.load(Ordering::Relaxed), 1);
         session.view().preedit[1].text.clone()
     };
-    assert_eq!(convert(None), "音");
+    assert_eq!(convert(None), "瓜");
     let before = Surroundings {
-        before: "いい天気です".into(),
+        before: "絵を".into(),
         after: String::new(),
     };
-    assert_eq!(convert(Some(before)), "ね");
+    assert_eq!(convert(Some(before)), "売り");
 }
 
 #[test]
