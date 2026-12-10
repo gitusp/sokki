@@ -25,11 +25,16 @@ pub type PosId = u16;
 // surface index: fst::Map from surface to (first << 16 | count) into the surface entries
 // surface entries: u32 entry numbers, the cheapest entry for each (surface, lid, rid),
 //                  sorted by surface, then cost
+// abbrev index: fst::Map from an SKK-JISYO.L key to (first << 16 | count) into the abbrev
+//               entries
+// abbrev entries: ABBREV_LEN-byte records (surface offset u32, surface length u32), one per
+//                 candidate, in SKK-JISYO.L's order. The surfaces are in the surfaces section.
 const MAGIC: &[u8; 8] = b"SOKKIDIC";
-const VERSION: u32 = 2;
-const SECTIONS: usize = 8;
+const VERSION: u32 = 3;
+const SECTIONS: usize = 10;
 const HEADER_LEN: usize = 24 + SECTIONS * 16;
 const ENTRY_LEN: usize = 12;
+const ABBREV_LEN: usize = 8;
 
 #[derive(Clone, Copy)]
 enum Section {
@@ -41,18 +46,22 @@ enum Section {
     Penalties,
     SurfaceIndex,
     SurfaceEntries,
+    AbbrevIndex,
+    AbbrevEntries,
 }
 
 /// The compiled system dictionary (`system.dict`), memory-mapped.
 ///
 /// One file holds the reading index, entries, surfaces, the connection matrix, the bunsetsu
 /// boundary table, the prefix and suffix penalties, and the surface index, all derived from
-/// Mozc's OSS data.
+/// Mozc's OSS data, and the abbrev index from SKK-JISYO.L.
 pub struct SystemDict {
     bytes: Arc<Bytes>,
     index: fst::raw::Fst<SectionBytes>,
     surface_index: fst::raw::Fst<SectionBytes>,
     surface_entries: Range<usize>,
+    abbrev_index: fst::raw::Fst<SectionBytes>,
+    abbrev_entries: Range<usize>,
     entries: Range<usize>,
     surfaces: Range<usize>,
     matrix: Range<usize>,
@@ -96,13 +105,18 @@ impl DictError {
     }
 }
 
-/// Mozc `src/data/dictionary_oss` and `src/data/rules` files, as text.
-pub struct MozcSource {
+/// The files `system.dict` is compiled from, as text: Mozc's `src/data/dictionary_oss` and
+/// `src/data/rules` files.
+pub struct Source {
     pub id_def: String,
     pub connection_single_column: String,
     pub dictionaries: Vec<String>,
     pub segmenter_def: String,
     pub boundary_def: String,
+    /// SKK-JISYO.L in the JSON form of skk-dev/dict. Abbrev keeps its `okuri_nasi` entries
+    /// whose key is printable ASCII without `#`, which marks a number template, and drops
+    /// candidates that start with `(`, which are Lisp.
+    pub skk_jisyo: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +124,7 @@ pub struct BuildStats {
     pub entries: usize,
     pub readings: usize,
     pub pos_ids: usize,
+    pub abbrev_keys: usize,
 }
 
 enum Bytes {
@@ -150,6 +165,11 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
+fn run(packed: u64) -> Range<usize> {
+    let first = (packed >> 16) as usize;
+    first..first + (packed & 0xffff) as usize
+}
+
 /// Calls `f(end, range)` for every key of `fst` that is a prefix of `text`, where `end` is the
 /// key's byte length and `range` is the run its value `first << 16 | count` packs.
 fn for_each_key_prefix(
@@ -167,9 +187,7 @@ fn for_each_key_prefix(
         out = out.cat(t.out);
         node = fst.node(t.addr);
         if node.is_final() {
-            let packed = out.cat(node.final_output()).value();
-            let first = (packed >> 16) as usize;
-            f(i + 1, first..first + (packed & 0xffff) as usize);
+            f(i + 1, run(out.cat(node.final_output()).value()));
         }
     }
 }
@@ -216,6 +234,8 @@ impl SystemDict {
         let penalties = section(Section::Penalties)?;
         let surface_index = section(Section::SurfaceIndex)?;
         let surface_entries = section(Section::SurfaceEntries)?;
+        let abbrev_index = section(Section::AbbrevIndex)?;
+        let abbrev_entries = section(Section::AbbrevEntries)?;
         let cells = pos_count * pos_count;
         if pos_count == 0
             || pos_count > usize::from(PosId::MAX)
@@ -225,6 +245,7 @@ impl SystemDict {
             || boundary.len() != cells.div_ceil(8)
             || penalties.len() != pos_count * 4
             || surface_entries.len() % 4 != 0
+            || abbrev_entries.len() % ABBREV_LEN != 0
         {
             return Err(DictError::BadFormat);
         }
@@ -238,11 +259,14 @@ impl SystemDict {
         };
         let index = fst(index)?;
         let surface_index = fst(surface_index)?;
+        let abbrev_index = fst(abbrev_index)?;
         Ok(SystemDict {
             bytes,
             index,
             surface_index,
             surface_entries,
+            abbrev_index,
+            abbrev_entries,
             entries,
             surfaces,
             matrix,
@@ -277,12 +301,21 @@ impl SystemDict {
         });
     }
 
+    /// The SKK-JISYO.L candidates for the abbrev key `key`, in the dictionary's order. Empty
+    /// when no key equals `key`.
+    pub fn abbrev(&self, key: &str) -> Vec<&str> {
+        let Some(packed) = self.abbrev_index.get(key) else {
+            return Vec::new();
+        };
+        let records = &self.data()[self.abbrev_entries.clone()];
+        run(packed.value())
+            .filter_map(|i| records.get(i * ABBREV_LEN..(i + 1) * ABBREV_LEN))
+            .filter_map(|rec| self.surface(u32_at(rec, 0) as usize, u32_at(rec, 4) as usize))
+            .collect()
+    }
+
     fn entry(&self, k: usize) -> Option<Entry<'_>> {
-        let data = self.data();
-        let rec = data[self.entries.clone()].get(k * ENTRY_LEN..(k + 1) * ENTRY_LEN)?;
-        let len = u16_at(rec, 6) as usize;
-        let off = u32_at(rec, 8) as usize;
-        let surface = data[self.surfaces.clone()].get(off..off + len)?;
+        let rec = self.data()[self.entries.clone()].get(k * ENTRY_LEN..(k + 1) * ENTRY_LEN)?;
         let (lid, rid) = (u16_at(rec, 0), u16_at(rec, 2));
         if usize::from(lid) >= self.pos_count || usize::from(rid) >= self.pos_count {
             return None;
@@ -291,8 +324,13 @@ impl SystemDict {
             lid,
             rid,
             cost: u16_at(rec, 4) as i16,
-            surface: std::str::from_utf8(surface).ok()?,
+            surface: self.surface(u32_at(rec, 8) as usize, u16_at(rec, 6) as usize)?,
         })
+    }
+
+    fn surface(&self, off: usize, len: usize) -> Option<&str> {
+        let bytes = self.data()[self.surfaces.clone()].get(off..off + len)?;
+        std::str::from_utf8(bytes).ok()
     }
 
     fn id(&self, id: PosId) -> usize {

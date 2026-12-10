@@ -33,7 +33,7 @@ scripts/install-macos.sh
 
 このスクリプトは次のことをします。何度実行しても同じ結果になります。
 
-- `sokki dict check` で辞書を確かめる。`~/.local/share/sokki/system.dict` がないか、形式が古ければ、`sokki dict build` で作る。Mozc の辞書データをダウンロードする
+- `sokki dict check` で辞書を確かめる。`~/.local/share/sokki/system.dict` がないか、形式が古ければ、`sokki dict build` で作る。Mozc の辞書データと SKK-JISYO.L をダウンロードする
 - `/Library/Input Methods/Sokki.app` を新しいものに置き換える。管理者のパスワードを聞かれる
 - `~/Library/Input Methods/Sokki.app` があれば消す。Sokki が 2 つあると、どちらが使われるか分からなくなるため
 - `build/Sokki.app` を LaunchServices から外す。同じバンドル ID のアプリを 1 つにするため

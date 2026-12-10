@@ -9,7 +9,7 @@ sokki は SKK の操作感で入力し、Mozc 系の連文節変換で漢字に�
 | `key` | キーイベントの型と、キー記法のパーサー |
 | `keymap` | 文脈ごとのキーバインドと候補ラベル。既定値は `keymap.toml` |
 | `kana` | macSKK 形式のかなテーブル、ローマ字の逐次変換、文字種の変換 |
-| `dict` | Mozc OSS 辞書をコンパイルした `system.dict` の読み書き |
+| `dict` | Mozc OSS 辞書と SKK-JISYO.L をコンパイルした `system.dict` の読み書き |
 | `convert` | ラティス、ビタビ探索、文節区切り、候補の N-best、前後の文脈の解析、学習 |
 | `session` | SKK の状態機械。キーを受けて確定文字列と表示を返す。変換を始めるときに前後の文字列を読む |
 | `view` | フロントエンドが描画するもの (未確定文字列、候補窓、モード) |
@@ -28,6 +28,7 @@ XDG Base Directory に従います。macOS でも `~/Library` は使いません
 | `$XDG_DATA_HOME/sokki/system.dict` | `sokki dict build` が作るシステム辞書 |
 | `$XDG_DATA_HOME/sokki/history.tsv` | 学習履歴 |
 | `$XDG_CACHE_HOME/sokki/mozc-<commit>/` | ダウンロードした Mozc のソースデータ |
+| `$XDG_CACHE_HOME/sokki/skk-dict-<commit>/` | ダウンロードした SKK-JISYO.L (JSON 形式) |
 
 変数が未設定か相対パスのときは `~/.config`、`~/.local/share`、`~/.cache` を使います。
 
@@ -58,12 +59,13 @@ macSKK の `kana-rule.conf` と同じ形式です。
 
 ## 入力の状態機械
 
-モード (`InputMode`) と状態 (`State`) は別の軸です。モードはひらがな、カタカナ、半角カナ、ASCII、全角英数の 5 つです。状態は次の 3 つで、ASCII と全角英数のモードでは常に `Idle` です。
+モード (`InputMode`) と状態 (`State`) は別の軸です。モードはひらがな、カタカナ、半角カナ、ASCII、全角英数の 5 つです。状態は次の 4 つで、ASCII と全角英数のモードでは常に `Idle` です。abbrev はモードではなく状態です。
 
 ```rust
 enum State {
     Idle { romaji: String },
-    Composing(Composing),   // ▽
+    Composing(Composing),   // かなの ▽
+    Abbrev(String),         // abbrev の ▽。打ったままの文字列
     Converting(Converting), // ▼
 }
 struct Composing { kana: String, romaji: String, okuri: Okuri }
@@ -73,13 +75,17 @@ enum Okuri {
     Kana(String), // 送り仮名のかな (空でない)。romaji はその続き
 }
 struct Converting {
-    reading: String,
-    okuri: Option<usize>,         // 送り仮名の開始位置。区切り直しと ▽ への戻りで使う
+    reading: String,              // かなの読み、または abbrev の文字列
+    source: Source,               // 区切り直しと ▽ への戻りで使う
     context: Context,             // 変換を始めたときに読んだ前後の文脈
     segments: Vec<SegmentState>,  // Segment と選択中の候補番号
     focus: usize,
     window: bool,
     trailing_romaji: String,      // 送り仮名「っ」のあとに残った `t` など
+}
+enum Source {
+    Kana { okuri: Option<usize> }, // okuri は送り仮名の開始位置
+    Abbrev,
 }
 ```
 
@@ -101,6 +107,7 @@ struct Converting {
 | `L` | `zenkaku_mode` | 全角英数モードにする |
 | なし | `hiragana_mode` | 未確定ローマ字を `flush` して確定し、ひらがなモードにする |
 | `Q` | `start_composing` | 未確定ローマ字を `flush` して確定し、空の ▽ を始める |
+| `/` | `start_abbrev` | 未確定ローマ字を `flush` して確定し、空の abbrev の ▽ を始める。モードは変えない |
 | `C-j` | `commit` | 未確定ローマ字を `flush` して確定する |
 | BS | `delete_back` | 未確定ローマ字があれば 1 文字消す。なければアプリに渡す |
 | Enter、Space、その他 | | 未確定ローマ字を `flush` して確定し、キーはアプリに渡す |
@@ -136,6 +143,23 @@ ASCII モード (文脈 `ascii`) は `C-j` (`hiragana_mode`) でひらがなモ�
 5. 送り仮名側でかなが 1 つでも出たら、すぐ変換します。読みは `kana` と送り仮名をつないだもの、`okuri` はその境目の文字位置です。
 6. 5 列目の残りローマ字 (`TukaTta` の 2 つ目の `t`) は `Converting.trailing_romaji` に入ります。次の印字可能キーで変換を確定したあと、そのローマ字の続きとして処理します。
 
+### Abbrev (▽)
+
+SKK の abbrev モードにあたります。英単語を打って、カタカナなどに変換します。▽ には打った文字をそのまま持ちます。どのかなモードでも、打ったまま表示して確定します。
+
+| キー | アクション | 動作 |
+| --- | --- | --- |
+| 印字可能な文字 | | 大文字、記号、`/` も、打ったまま足す。ローマ字にはせず、大文字でも送り仮名を始めない |
+| Space、Shift+Space | `convert` | 変換する。候補は「abbrev の候補」を参照。空なら Idle に戻る |
+| Enter、`C-j` | `commit` | 打ったまま確定する |
+| `C-q` | `commit_zenkaku` | 全角で確定する |
+| BS | `delete_back` | 末尾を 1 文字消す。空になれば Idle に戻る |
+| Esc、`C-g` | `cancel` | ▽ を捨てて Idle に戻る |
+| 矢印キー | | 修飾キーの有無にかかわらず、消費して何もしない |
+| Tab、Delete、Ctrl や Cmd との組み合わせ | | 打ったまま確定してから、キーをアプリに渡す |
+
+`Session::flush` と `Session::set_mode` も、打ったまま確定します。確定したあとは、同じかなモードの Idle に戻ります。
+
 ### Converting (▼)
 
 変換に入った時点で連文節です。最初は先頭の文節にフォーカスがあります。キー操作は一般的な IME の慣習に従い、SKK 固有のキーも残します。Ctrl のキーは macOS の日本語入力 (ことえり) に合わせています。Mozc の `kotoeri.tsv` と同じです。Ctrl で候補窓のページをめくる慣習はないので、ページは Shift+↓ と Shift+↑ です。
@@ -159,6 +183,8 @@ ASCII モード (文脈 `ascii`) は `C-j` (`hiragana_mode`) でひらがなモ�
 | BS | `back_to_composing` | ▽ に戻る |
 | その他のキー | | すべての文節を確定してから、そのキーを Idle で処理する (SKK の暗黙の確定) |
 
+abbrev の ▼ は、文字列全体が 1 つの文節です。BS と、候補窓が閉じているときの Esc は、abbrev の ▽ に戻ります。文節を縮めるキーと伸ばすキーは何もしません。ほかのキーは、かなの ▼ と同じです。
+
 文節を縮めたり伸ばしたりしたときは、`Request { from: 文節の先頭, first_end: Some(新しい終わり), left: 前の文節で選んだ候補, right: 後ろの文脈 }` で後ろ側を変換し直し、フォーカス文節以降を置き換えます。先頭の文節の `left` は前の文脈です。前の文節の選択はそのまま残します。前後の文脈は `Converting.context` のものを使い、クライアントを読み直しません。
 
 ### キーバインド
@@ -173,7 +199,7 @@ ascii_mode = ["C-;"]
 prev_candidate = ["S-space", "up", "C-p"]
 ```
 
-- 表の名前は文脈です。文脈は `idle` (▽ も ▼ もないかなモード)、`ascii`、`zenkaku`、`composing` (▽)、`converting` (▼) の 5 つです。
+- 表の名前は文脈です。文脈は `idle` (▽ も ▼ もないかなモード)、`ascii`、`zenkaku`、`composing` (かなの ▽)、`abbrev` (abbrev の ▽)、`converting` (▼) の 6 つです。
 - 値はキーの配列です。キーは `sokki keys` の `<...>` の中身と同じ記法で 1 つずつ書きます。`space`、`C-g`、`S-left`、`f7`、`q`、`lt` (`<`) などです。
 - 文字キーの Shift は大文字で書きます。`S-q` ではなく `Q` です。`C-` のついた英字は大文字と小文字を区別しません。
 - 書いたアクションは、その文脈での既定のキーをすべて失います。`[]` と書くとキーがなくなります。書かなかったアクションは既定のままです。
@@ -189,8 +215,9 @@ prev_candidate = ["S-space", "up", "C-p"]
 
 キーは次の順に調べ、最初に当てはまったもので処理します。
 
-- Idle と ▽ では、未確定ローマ字の続き、キーバインド、大文字と `<shift>` による ▽ や送り仮名の開始、ローマ字の入力の順です。
-- ▽ では、大文字や `<shift>` のキーを小文字にした文字が未確定ローマ字の続きになるとき、キーバインドより先に送り仮名の開始として扱います。`gq,が<okuri>い` があれば、`Q` にキーバインドがあっても `NegQ` は「願い」です。macSKK も同じ順です。
+- Idle とかなの ▽ では、未確定ローマ字の続き、キーバインド、大文字と `<shift>` による ▽ や送り仮名の開始、ローマ字の入力の順です。
+- かなの ▽ では、大文字や `<shift>` のキーを小文字にした文字が未確定ローマ字の続きになるとき、キーバインドより先に送り仮名の開始として扱います。`gq,が<okuri>い` があれば、`Q` にキーバインドがあっても `NegQ` は「願い」です。macSKK も同じ順です。
+- abbrev の ▽ では、キーバインド、印字可能な文字の順です。
 - ▼ では、候補ラベル (候補窓が開いているときだけ)、キーバインド、暗黙の確定の順です。
 
 未確定ローマ字の続き、大文字の扱い、ローマ字の入力は SKK の中核なので、キーバインドでは変えません。大文字と同じ扱いを別のキーに付けるには、かなテーブルの `<shift>` を使います。
@@ -203,6 +230,8 @@ prev_candidate = ["S-space", "up", "C-p"]
 
 `sokki dict build` は Mozc の `src/data/dictionary_oss/` (`dictionary00.txt`〜`dictionary09.txt`、`id.def`、`connection_single_column.txt`) と `src/data/rules/` (`segmenter.def`、`boundary.def`) を、固定したコミットからダウンロードしてコンパイルします。辞書の行は `読み\t左ID\t右ID\tコスト\t表記` です。
 
+abbrev のために、skk-dev/dict の `json/SKK-JISYO.L.json` も固定したコミットからダウンロードします。SKK-JISYO.L を JSON にしたもので、注釈は除いてあります。`okuri_nasi` は見出しから候補の配列への表です。
+
 `system.dict` は 1 ファイルで、次を含みます。
 
 - 読みから項目範囲への `fst::Map`。共通接頭辞探索は FST のノードを 1 バイトずつたどって行う
@@ -212,8 +241,9 @@ prev_candidate = ["S-space", "up", "C-p"]
 - 文節境界のビット表。`segmenter.def` の規則を `id.def` の品詞名に当てて、全 `(rid, lid)` について前もって計算する。規則は上から最初に一致したものが勝ち、どれにも一致しなければ境界、`rid == 0` か `lid == 0` も境界。パターンの `*` は `[^,]+` で、品詞名の先頭から照合する (Mozc の `gen_segmenter_code.py` と同じ)
 - `boundary.def` の PREFIX、SUFFIX ペナルティ (Mozc の `gen_boundary_data.py` と同じ照合)
 - 表記から項目への `fst::Map`。前後の文脈の解析に使う。表記、左 ID、右 ID が同じ項目は、いちばん安いものだけを残す
+- SKK-JISYO.L の見出しから候補の並びへの `fst::Map` と、候補の配列。候補の文字列は表記の文字列領域に入れる。`okuri_nasi` のうち、見出しが印字可能な ASCII で `#` (数値変換の印) を含まないものだけを残す。`(` で始まる候補 (Lisp) は除く。候補の順は辞書のまま
 
-ヘッダーには形式の版があります。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。`sokki dict check` は、今の sokki が辞書を読めるかを確かめます。
+ヘッダーには形式の版があります。今の版は 3 です。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。`sokki dict check` は、今の sokki が辞書を読めるかを確かめます。
 
 ### ラティスとビタビ
 
@@ -234,6 +264,19 @@ prev_candidate = ["S-space", "up", "C-p"]
 - 並べ替えたあと、2 番目以降の候補から、読みのひらがなとカタカナを除きます。▽ の Enter と `q`、▼ の F6 と F7 で入力できるからです
 - 先頭の候補は、かなでも残します。「いい天気です」のあとの「ね」は、「ね」が最良の候補です
 - 読みのひらがなとカタカナは、`Segment` の `hiragana` と `katakana` にも入れます。F6、F7、F8 はここから選びます。辞書にその表記の語があれば、その語の ID で確定し、学習します
+
+### abbrev の候補
+
+abbrev の ▼ は、文字列全体を 1 つの文節にします。ラティスは作りません。候補は次の順に並べ、同じ表記は最初の 1 つだけ残します。
+
+1. SKK-JISYO.L で、見出しが文字列と同じ候補 (`import` なら「インポート」)
+2. 文字列を小文字にすると変わるときは、小文字の見出しの候補 (`Import` でも「インポート」が出る)
+3. 打ったままの文字列
+4. 全角にした文字列
+
+そのあと、かなの文節と同じ規則で、学習で並べ替えます。学習の読みは、打ったままの文字列です。バイグラムの鍵は、前の文脈の最後の文節です。
+
+候補の左 ID と右 ID は未知語の名詞、コストは 0 です。`Segment` の `hiragana` と `katakana` は、どちらも打ったままの文字列です。なので F6、F7、F8 は打ったままの文字列を選びます。
 
 ### 文脈
 

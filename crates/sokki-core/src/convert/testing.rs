@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::{Converter, History};
-use crate::dict::{MozcSource, SystemDict, build};
+use crate::dict::{Source, SystemDict, build};
 
 fn connection_text(bin: &[u8]) -> String {
     bin.chunks_exact(2)
@@ -10,8 +10,8 @@ fn connection_text(bin: &[u8]) -> String {
         .collect()
 }
 
-pub(crate) fn mini_source() -> MozcSource {
-    MozcSource {
+pub(crate) fn mini_source() -> Source {
+    Source {
         id_def: include_str!("../../testdata/mini/id.def").into(),
         connection_single_column: connection_text(include_bytes!(
             "../../testdata/mini/connection.bin"
@@ -19,6 +19,7 @@ pub(crate) fn mini_source() -> MozcSource {
         dictionaries: vec![include_str!("../../testdata/mini/dictionary.txt").into()],
         segmenter_def: include_str!("../../testdata/mini/segmenter.def").into(),
         boundary_def: include_str!("../../testdata/mini/boundary.def").into(),
+        skk_jisyo: include_str!("../../testdata/mini/SKK-JISYO.json").into(),
     }
 }
 

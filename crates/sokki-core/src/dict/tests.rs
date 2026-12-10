@@ -13,7 +13,7 @@ const CASE: PosId = 2;
 const VERB: PosId = 3;
 const FINAL: PosId = 4;
 
-fn source() -> MozcSource {
+fn source() -> Source {
     let n = NAMES.len();
     let mut connection = format!("{n}\n");
     for rid in 0..n {
@@ -21,7 +21,7 @@ fn source() -> MozcSource {
             connection += &format!("{}\n", 100 * rid + lid + 1);
         }
     }
-    MozcSource {
+    Source {
         id_def: NAMES
             .iter()
             .enumerate()
@@ -43,10 +43,11 @@ fn source() -> MozcSource {
                        PREFIX 名詞,一 500\n\
                        SUFFIX 動詞,自立,*,*,*,基本形 50\n"
             .into(),
+        skk_jisyo: r#"{"okuri_nasi": {"kaku": ["核", "カク"]}}"#.into(),
     }
 }
 
-fn compile(src: &MozcSource) -> (Vec<u8>, BuildStats) {
+fn compile(src: &Source) -> (Vec<u8>, BuildStats) {
     let mut bytes = Vec::new();
     let stats = build(src, &mut bytes).unwrap();
     (bytes, stats)
@@ -66,7 +67,8 @@ fn a_built_file_opens_from_disk_and_from_memory_alike() {
         BuildStats {
             entries: 5,
             readings: 4,
-            pos_ids: 5
+            pos_ids: 5,
+            abbrev_keys: 1
         }
     );
     let dir = TempDir::new();
@@ -79,6 +81,7 @@ fn a_built_file_opens_from_disk_and_from_memory_alike() {
         assert_eq!(dict.connection(VERB, CASE), 303);
         assert!(!dict.is_boundary(NOUN, CASE));
         assert_eq!(dict.prefix_penalty(CASE), 3000);
+        assert_eq!(dict.abbrev("kaku"), ["核", "カク"]);
     }
 }
 
@@ -172,6 +175,18 @@ fn bad_sources_name_the_file_and_line() {
 }
 
 #[test]
+fn a_bad_skk_jisyo_names_the_file_and_line() {
+    let mut src = source();
+    src.skk_jisyo = "{\n\"okuri_nasi\": {\"kaku\": [1]}\n}".into();
+    match build(&src, &mut Vec::new()) {
+        Err(DictError::Source { file, line, .. }) => {
+            assert_eq!((file.as_str(), line), ("SKK-JISYO.L.json", 2));
+        }
+        other => panic!("expected a source error, got {other:?}"),
+    }
+}
+
+#[test]
 fn other_bytes_are_not_a_dictionary() {
     let (bytes, _) = compile(&source());
     assert!(matches!(
@@ -201,4 +216,32 @@ fn the_mini_fixture_compiles_and_finds_real_words() {
     let found = prefixes(&dict, "きょうはいい");
     assert!(found.contains(&(9, "今日".to_string())), "{found:?}");
     assert!(found.contains(&(3, "木".to_string())), "{found:?}");
+}
+
+#[test]
+fn abbrev_keys_are_printable_ascii_without_number_templates() {
+    let dict = mini_dict();
+    assert_eq!(dict.abbrev("import"), ["インポート"]);
+    assert_eq!(
+        dict.abbrev("interface"),
+        ["インターフェース", "インタフェース", "界面"]
+    );
+    assert!(dict.abbrev("#f").is_empty(), "`#` marks a number template");
+    assert!(dict.abbrev("あい").is_empty(), "the key is not ASCII");
+}
+
+#[test]
+fn lisp_candidates_are_dropped_with_keys_they_leave_empty() {
+    let dict = mini_dict();
+    assert_eq!(dict.abbrev("io"), ["入出力"]);
+    assert!(dict.abbrev("lisp").is_empty());
+}
+
+#[test]
+fn abbrev_lookup_wants_the_whole_key_in_its_case() {
+    let dict = mini_dict();
+    assert_eq!(dict.abbrev("Windows"), ["ウィンドウズ"]);
+    assert!(dict.abbrev("Import").is_empty());
+    assert!(dict.abbrev("impor").is_empty());
+    assert!(dict.abbrev("imports").is_empty());
 }

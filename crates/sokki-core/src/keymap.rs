@@ -14,9 +14,11 @@ pub enum Context {
     Idle,
     Ascii,
     Zenkaku,
-    /// `▽`.
+    /// A `▽` of kana.
     Composing,
-    /// `▼`.
+    /// A `▽` of abbrev, which takes characters as typed.
+    Abbrev,
+    /// `▼`, of kana or of abbrev.
     Converting,
 }
 
@@ -31,11 +33,15 @@ pub enum Action {
     HiraganaMode,
     /// Starts an empty `▽`, as SKK's `Q`. In `▽`, commits the reading first.
     StartComposing,
+    /// Starts an empty abbrev `▽`, as SKK's `/`.
+    StartAbbrev,
     Convert,
     Commit,
     /// Commits `▽` in katakana, or in hiragana from katakana mode.
     CommitOtherKana,
     CommitHankaku,
+    /// Commits an abbrev `▽` in full-width ASCII.
+    CommitZenkaku,
     CommitThenAscii,
     CommitThenZenkaku,
     DeleteBack,
