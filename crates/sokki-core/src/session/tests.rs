@@ -393,11 +393,14 @@ mod converting {
     }
 
     #[test]
-    fn an_okuri_rule_splits_after_shift_on_its_first_key() {
-        let table = KanaTable::parse("#!use-default\ngq,が<okuri>い\n").unwrap();
+    fn shift_on_the_first_key_of_an_okuri_rule_makes_all_its_kana_okurigana() {
+        let table = KanaTable::parse("#!use-default\nkr,か<okuri>る\n").unwrap();
+        let mut s = session_with(table.clone());
+        type_keys(&mut s, "WaKr<bs>");
+        assert_eq!(preedit(&s), "▽わ*かる");
         let mut s = session_with(table);
-        type_keys(&mut s, "NeGq");
-        assert_eq!(preedit(&s), "▼願い");
+        type_keys(&mut s, "WakR<bs>");
+        assert_eq!(preedit(&s), "▽わか*る");
     }
 
     #[test]
