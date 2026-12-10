@@ -1,4 +1,4 @@
-use crate::convert::{Candidate, Left, Request, Segment};
+use crate::convert::{Candidate, Context, Request, Segment};
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
 use crate::keymap::{self, Action, CandidateLabels};
@@ -81,17 +81,32 @@ fn plain_char(ev: KeyEvent) -> Option<char> {
     }
 }
 
+/// The char that the application inserts for a key the session passes to it.
+fn printable(ev: KeyEvent) -> Option<char> {
+    let m = ev.mods;
+    match ev.key {
+        Key::Space if !(m.ctrl || m.alt || m.cmd) => Some(' '),
+        _ => plain_char(ev),
+    }
+}
+
 pub(super) struct Step<'a> {
     engine: &'a Engine,
     mode: &'a mut InputMode,
+    context: &'a mut Context,
     pub(super) out: Response,
 }
 
 impl<'a> Step<'a> {
-    pub(super) fn new(engine: &'a Engine, mode: &'a mut InputMode) -> Self {
+    pub(super) fn new(
+        engine: &'a Engine,
+        mode: &'a mut InputMode,
+        context: &'a mut Context,
+    ) -> Self {
         Step {
             engine,
             mode,
+            context,
             out: Response {
                 handled: true,
                 commit: String::new(),
@@ -116,7 +131,7 @@ impl<'a> Step<'a> {
         match state {
             State::Idle { mut romaji } => self.flush_romaji(&mut romaji),
             State::Composing(c) => self.commit_composing(c, self.form()),
-            State::Abbrev(text) => self.out.commit.push_str(&text),
+            State::Abbrev(text) => self.commit_direct(&text),
             State::Converting(mut v) => {
                 self.commit_conversion(&v);
                 self.flush_romaji(&mut v.trailing_romaji);
@@ -127,7 +142,7 @@ impl<'a> Step<'a> {
     fn ascii(&mut self, ev: KeyEvent) -> State {
         match self.action(keymap::Context::Ascii, ev) {
             Some(Action::HiraganaMode) => *self.mode = InputMode::Hiragana,
-            _ => self.pass(),
+            _ => self.pass(ev),
         }
         State::default()
     }
@@ -136,9 +151,11 @@ impl<'a> Step<'a> {
         match self.action(keymap::Context::Zenkaku, ev) {
             Some(Action::HiraganaMode) => *self.mode = InputMode::Hiragana,
             _ => match plain_char(ev) {
-                Some(c) if c.is_ascii_graphic() => self.out.commit.push(chars::to_zenkaku_ascii(c)),
-                _ if ev == KeyEvent::from(Key::Space) => self.out.commit.push('\u{3000}'),
-                _ => self.pass(),
+                Some(c) if c.is_ascii_graphic() => {
+                    self.commit_direct(&chars::to_zenkaku_ascii(c).to_string())
+                }
+                _ if ev == KeyEvent::from(Key::Space) => self.commit_direct("\u{3000}"),
+                _ => self.pass(ev),
             },
         }
         State::default()
@@ -188,7 +205,7 @@ impl<'a> Step<'a> {
             Some(Action::Commit) => self.flush_romaji(&mut romaji),
             Some(Action::DeleteBack) => {
                 if romaji.pop().is_none() {
-                    self.pass();
+                    self.pass(ev);
                 }
             }
             _ => match typed {
@@ -201,7 +218,7 @@ impl<'a> Step<'a> {
                 },
                 None => {
                     self.flush_romaji(&mut romaji);
-                    self.pass();
+                    self.pass(ev);
                 }
             },
         }
@@ -269,7 +286,7 @@ impl<'a> Step<'a> {
                 }
                 None => {
                     self.commit_composing(c, form);
-                    self.pass();
+                    self.pass(ev);
                 }
             },
         }
@@ -281,10 +298,10 @@ impl<'a> Step<'a> {
             Some(Action::Convert) => {
                 return self.start_conversion(text, Source::Abbrev, String::new(), None);
             }
-            Some(Action::Commit) => self.out.commit.push_str(&text),
+            Some(Action::Commit) => self.commit_direct(&text),
             Some(Action::CommitZenkaku) => {
-                let full = text.chars().map(chars::to_zenkaku_ascii);
-                self.out.commit.extend(full);
+                let full: String = text.chars().map(chars::to_zenkaku_ascii).collect();
+                self.commit_direct(&full);
             }
             Some(Action::DeleteBack) => {
                 text.pop();
@@ -302,8 +319,8 @@ impl<'a> Step<'a> {
                     return State::Abbrev(text);
                 }
                 None => {
-                    self.out.commit.push_str(&text);
-                    self.pass();
+                    self.commit_direct(&text);
+                    self.pass(ev);
                 }
             },
         }
@@ -427,7 +444,7 @@ impl<'a> Step<'a> {
             return State::default();
         }
         let converter = &self.engine.converter;
-        let left = Left { text: "", rid: 0 };
+        let left = self.context.left();
         let segments = match source {
             Source::Kana { okuri } => converter.convert(&Request {
                 reading: &reading,
@@ -465,7 +482,7 @@ impl<'a> Step<'a> {
         };
         let left = match v.focus.checked_sub(1) {
             Some(prev) => v.segments[prev].candidate().as_left(),
-            None => Left { text: "", rid: 0 },
+            None => self.context.left(),
         };
         let fresh = self.engine.converter.convert(&Request {
             reading: &v.reading,
@@ -491,13 +508,13 @@ impl<'a> Step<'a> {
                 Fed::Raw(raw) => raw.to_string(),
             })
             .collect();
-        self.out.commit.push_str(&text);
+        self.commit_direct(&text);
     }
 
     fn flush_romaji(&mut self, romaji: &mut String) {
         if let Some(rule) = self.engine.kana.flush(romaji) {
             let text = self.form().of_rule(rule);
-            self.out.commit.push_str(text);
+            self.commit_direct(text);
         }
     }
 
@@ -513,7 +530,7 @@ impl<'a> Step<'a> {
         if let Okuri::Kana(okuri) = c.okuri {
             text.push_str(&okuri);
         }
-        self.out.commit.push_str(&form.convert(&text));
+        self.commit_direct(&form.convert(&text));
     }
 
     fn commit_conversion(&mut self, v: &Converting) {
@@ -522,18 +539,33 @@ impl<'a> Step<'a> {
             .iter()
             .map(|s| (v.segment_reading(&s.segment), s.candidate()))
             .collect();
-        self.engine.converter.commit("", &chosen);
+        self.engine.converter.commit(self.context, &chosen);
         for (_, candidate) in chosen {
             self.out.commit.push_str(&candidate.surface);
         }
         if let Some(t) = v.trigger {
             let trigger = self.form().convert(&t.to_string());
-            self.out.commit.push_str(&trigger);
+            self.commit_direct(&trigger);
         }
     }
 
-    fn pass(&mut self) {
+    /// Commits text the user typed without converting, and advances the context past it.
+    fn commit_direct(&mut self, text: &str) {
+        self.out.commit.push_str(text);
+        self.engine.converter.commit_direct(self.context, text);
+    }
+
+    /// Lets the application handle the key. When it inserts a char, the context goes on past
+    /// that char. Any other key resets the context, since the session cannot see what it did.
+    fn pass(&mut self, ev: KeyEvent) {
         self.out.handled = false;
+        match printable(ev) {
+            Some(c) => self
+                .engine
+                .converter
+                .commit_direct(self.context, c.encode_utf8(&mut [0; 4])),
+            None => self.context.reset(),
+        }
     }
 
     fn shifted(&self, c: char) -> Option<char> {

@@ -71,6 +71,7 @@ final class SokkiInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         guard let session else { return }
+        session.resetContext()
         if let mode = selectedMode(), mode != session.mode() {
             _ = session.setMode(mode: mode)
         }

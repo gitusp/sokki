@@ -212,6 +212,11 @@ impl SokkiSession {
     pub fn flush(&self) -> Response {
         self.session().flush().into()
     }
+
+    /// Forgets the left context. Call it when the IME becomes active.
+    pub fn reset_context(&self) {
+        self.session().reset_context()
+    }
 }
 
 impl SokkiSession {

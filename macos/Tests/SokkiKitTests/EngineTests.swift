@@ -57,6 +57,40 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(committed, "書く")
         XCTAssertEqual(session.view().preedit, [])
     }
+
+    /// What the session committed converts the next reading, until `resetContext`.
+    func testTheCommittedTextReachesTheNextConversionUntilReset() throws {
+        let session = SokkiSession(engine: try realEngine())
+        func convertUri() -> String {
+            let events = [
+                keyDown(kVK_ANSI_U, "U", [.shift]),
+                keyDown(kVK_ANSI_R, "r"),
+                keyDown(kVK_ANSI_I, "i"),
+                keyDown(kVK_Space, " "),
+            ]
+            for event in events {
+                _ = press(session, event)
+            }
+            let top = session.view().preedit[1].text
+            for _ in 0..<2 {
+                _ = press(session, keyDown(kVK_Escape, "\u{1b}"))
+            }
+            return top
+        }
+        let picture = [
+            keyDown(kVK_ANSI_E, "E", [.shift]),
+            keyDown(kVK_Space, " "),
+            keyDown(kVK_Return, "\r"),
+            keyDown(kVK_ANSI_W, "w"),
+            keyDown(kVK_ANSI_O, "o"),
+        ]
+        for event in picture {
+            _ = press(session, event)
+        }
+        XCTAssertEqual(convertUri(), "売り")
+        session.resetContext()
+        XCTAssertEqual(convertUri(), "瓜")
+    }
 }
 
 /// An engine on the dictionary `sokki dict build` wrote. Skips when there is none, or when it

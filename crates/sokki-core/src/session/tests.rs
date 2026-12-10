@@ -1101,3 +1101,91 @@ mod keymap {
         assert_eq!(s.mode(), InputMode::Hiragana);
     }
 }
+
+mod context {
+    use super::*;
+
+    fn left(s: &Session) -> String {
+        s.context.left().text.to_string()
+    }
+
+    #[test]
+    fn direct_kana_joins_the_converted_bunsetsu() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "E<space><enter>"), "絵");
+        assert_eq!(left(&s), "絵");
+        assert_eq!(type_keys(&mut s, "wo"), "を");
+        assert_eq!(left(&s), "絵を");
+    }
+
+    #[test]
+    fn every_direct_commit_moves_the_context() {
+        let cases = [
+            ("n<C-j>", "ん"),
+            ("Wo<enter>", "絵を"),
+            ("/abc<enter>", "abc"),
+            ("/abc<C-q>", "ａｂｃ"),
+            ("La", "ａ"),
+            ("L<space>", "\u{3000}"),
+        ];
+        for (keys, expected) in cases {
+            let mut s = session();
+            type_keys(&mut s, "E<space><enter>");
+            type_keys(&mut s, keys);
+            assert_eq!(left(&s), expected, "after {keys}");
+        }
+    }
+
+    #[test]
+    fn flushing_abbrev_moves_the_context() {
+        let mut s = session();
+        type_keys(&mut s, "E<space><enter>/abc");
+        assert_eq!(s.flush(), handled("abc"));
+        assert_eq!(left(&s), "abc");
+    }
+
+    #[test]
+    fn a_trigger_after_a_conversion_moves_the_context() {
+        let mut s = session_with_config("convert_triggers = \"、\"\n");
+        assert_eq!(type_keys(&mut s, "Kaki,<enter>"), "下記、");
+        assert_eq!(left(&s), "、");
+    }
+
+    #[test]
+    fn keys_the_application_inserts_extend_the_context() {
+        let mut s = session();
+        type_keys(&mut s, "l");
+        assert!(!press(&mut s, "a").handled);
+        assert_eq!(left(&s), "a");
+    }
+
+    #[test]
+    fn other_passed_keys_reset_the_context() {
+        let mut s = session();
+        type_keys(&mut s, "E<space><enter>");
+        assert!(!press(&mut s, "<enter>").handled);
+        assert_eq!(left(&s), "");
+        type_keys(&mut s, "E<space><enter>/abc");
+        assert!(!press(&mut s, "<tab>").handled);
+        assert_eq!(left(&s), "", "abbrev commits, then the tab resets");
+    }
+
+    #[test]
+    fn the_committed_text_can_change_the_next_conversion() {
+        let mut s = session();
+        type_keys(&mut s, "Uri<space>");
+        assert_eq!(focused_text(&s), "瓜");
+        let mut s = session();
+        type_keys(&mut s, "E<space><C-j>woUri<space>");
+        assert_eq!(focused_text(&s), "売り");
+    }
+
+    #[test]
+    fn reset_context_forgets_the_committed_text() {
+        let mut s = session();
+        type_keys(&mut s, "E<space><C-j>wo");
+        s.reset_context();
+        type_keys(&mut s, "Uri<space>");
+        assert_eq!(focused_text(&s), "瓜");
+    }
+}

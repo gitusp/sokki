@@ -59,6 +59,31 @@ fn char_key(text: &str) -> KeyEvent {
 }
 
 #[test]
+fn the_committed_text_reaches_the_next_conversion_until_reset() {
+    let dirs = Dirs::new("context", true);
+    let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
+    let convert_uri = || {
+        for c in ["U", "r", "i"] {
+            session.handle_key(char_key(c));
+        }
+        session.handle_key(key(Key::Space));
+        let top = session.view().preedit[1].text.clone();
+        session.handle_key(key(Key::Escape));
+        session.handle_key(key(Key::Escape));
+        top
+    };
+    session.handle_key(char_key("E"));
+    session.handle_key(key(Key::Space));
+    session.handle_key(key(Key::Enter));
+    for c in ["w", "o"] {
+        session.handle_key(char_key(c));
+    }
+    assert_eq!(convert_uri(), "売り");
+    session.reset_context();
+    assert_eq!(convert_uri(), "瓜");
+}
+
+#[test]
 fn keys_round_trip_to_a_commit() {
     let dirs = Dirs::new("commit", true);
     let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));

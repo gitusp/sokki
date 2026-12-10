@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::config::{Config, ConfigError, Paths};
-use crate::convert::{Converter, History};
+use crate::convert::{Context, Converter, History};
 use crate::dict::SystemDict;
 use crate::kana::KanaTable;
 use crate::key::KeyEvent;
@@ -84,6 +84,7 @@ pub struct Session {
     engine: Arc<Engine>,
     mode: InputMode,
     state: State,
+    context: Context,
 }
 
 impl Session {
@@ -92,12 +93,13 @@ impl Session {
             engine,
             mode: InputMode::default(),
             state: State::default(),
+            context: Context::default(),
         }
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) -> Response {
         let state = std::mem::take(&mut self.state);
-        let mut step = Step::new(&self.engine, &mut self.mode);
+        let mut step = Step::new(&self.engine, &mut self.mode, &mut self.context);
         self.state = step.key(state, ev);
         step.out
     }
@@ -122,8 +124,14 @@ impl Session {
     /// Commits whatever is being composed, as when the text field loses focus.
     pub fn flush(&mut self) -> Response {
         let state = std::mem::take(&mut self.state);
-        let mut step = Step::new(&self.engine, &mut self.mode);
+        let mut step = Step::new(&self.engine, &mut self.mode, &mut self.context);
         step.flush(state);
         step.out
+    }
+
+    /// Forgets the left context. The frontend calls it when the IME becomes active, since the
+    /// caret may have moved since the last commit.
+    pub fn reset_context(&mut self) {
+        self.context.reset();
     }
 }

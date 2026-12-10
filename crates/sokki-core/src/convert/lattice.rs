@@ -32,6 +32,8 @@ pub(crate) struct Lattice<'a> {
 
 pub(crate) struct Input<'a> {
     pub reading: &'a str,
+    /// The text the reading spells, char for char. Unknown-word nodes take their surface from it.
+    pub text: &'a str,
     pub from: usize,
     pub left_text: &'a str,
     pub ends_bunsetsu: bool,
@@ -92,7 +94,9 @@ impl<'a> Lattice<'a> {
     ) -> Self {
         let reading = input.reading;
         let at = char_starts(reading);
+        let text_at = char_starts(input.text);
         let len = at.len() - 1;
+        debug_assert_eq!(text_at.len(), at.len());
         let char_of_byte = char_of_byte(&at);
 
         let mut nodes = Vec::new();
@@ -145,7 +149,7 @@ impl<'a> Lattice<'a> {
                 }
             }
             if nodes.len() == first {
-                let surface = &reading[at[start]..at[start + 1]];
+                let surface = &input.text[text_at[start]..text_at[start + 1]];
                 push(Node::unknown(dict, start, surface), &mut nodes);
             }
         }
