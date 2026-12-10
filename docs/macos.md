@@ -1,6 +1,6 @@
 # macOS で使う
 
-sokki を macOS の入力ソースとして使う手順です。InputMethodKit のアプリ `Sokki.app` をビルドし、`~/Library/Input Methods` に入れます。キー操作は `sokki repl` と同じです。
+sokki を macOS の入力ソースとして使う手順です。InputMethodKit のアプリ `Sokki.app` をビルドし、`/Library/Input Methods` に入れます。キー操作は `sokki repl` と同じです。
 
 ## 必要なもの
 
@@ -19,7 +19,11 @@ sokki を macOS の入力ソースとして使う手順です。InputMethodKit �
 scripts/build-macos.sh
 ```
 
-`build/Sokki.app` ができます。Apple シリコンと Intel の両方で動くバイナリで、アドホック署名しています。
+`build/Sokki.app` ができます。Apple シリコンと Intel の両方で動くバイナリです。署名は、環境変数 `SOKKI_SIGN_IDENTITY` があればその証明書で、なければアドホックです。
+
+```sh
+SOKKI_SIGN_IDENTITY="Apple Development" scripts/build-macos.sh
+```
 
 ## インストールする
 
@@ -30,7 +34,9 @@ scripts/install-macos.sh
 このスクリプトは次のことをします。何度実行しても同じ結果になります。
 
 - `sokki dict check` で辞書を確かめる。`~/.local/share/sokki/system.dict` がないか、形式が古ければ、`sokki dict build` で作る。Mozc の辞書データをダウンロードする
-- `~/Library/Input Methods/Sokki.app` を新しいものに置き換える
+- `/Library/Input Methods/Sokki.app` を新しいものに置き換える。管理者のパスワードを聞かれる
+- `~/Library/Input Methods/Sokki.app` があれば消す。macOS 27 では、ここに置いた Sokki はシステム設定の一覧に出なかった
+- `build/Sokki.app` を LaunchServices から外す。同じバンドル ID のアプリを 1 つにするため
 - 動いている Sokki を止める。次に使うときに新しい Sokki が起動する
 - 入力ソースとして登録し、5 つの入力モードが登録されたことを確かめる
 
@@ -71,7 +77,7 @@ Sokki は変換を始めるときに、アプリのテキストフィールド�
 返す範囲と文字列はアプリによって違います。読めたかどうかは、ログで確かめます。
 
 ```sh
-log stream --info --predicate 'subsystem == "io.github.gitusp.inputmethod.sokki" AND category == "context"'
+/usr/bin/log stream --info --predicate 'subsystem == "io.github.gitusp.inputmethod.sokki" AND category == "context"'
 ```
 
 変換を始めるたびに 1 行出ます。中身は、アプリのバンドル ID、マークされた範囲、選択範囲、テキストの長さ、前後それぞれ何単位読めたかです。文字列そのものはログに出しません。
@@ -87,10 +93,12 @@ scripts/install-macos.sh
 
 ## キーがそのまま入力されるとき
 
+zsh では `log` がシェルの組み込みコマンドなので、macOS の `log` は `/usr/bin/log` と書きます。
+
 Sokki が辞書や設定を読めないと、すべてのキーをそのままアプリに渡します。ログで原因を確かめます。
 
 ```sh
-log show --last 1h --predicate 'subsystem == "io.github.gitusp.inputmethod.sokki"'
+/usr/bin/log show --last 1h --predicate 'subsystem == "io.github.gitusp.inputmethod.sokki"'
 ```
 
 辞書がないときと、辞書の形式が古いときは、`sokki dict build` を実行します。そのあと `scripts/install-macos.sh` で Sokki を再起動します。
@@ -102,7 +110,7 @@ log show --last 1h --predicate 'subsystem == "io.github.gitusp.inputmethod.sokki
 
 	```sh
 	pkill -f 'Input Methods/Sokki.app'
-	rm -rf ~/Library/Input\ Methods/Sokki.app
+	sudo rm -rf '/Library/Input Methods/Sokki.app'
 	```
 
 3. 設定と辞書、学習履歴も消すときは、`~/.config/sokki` と `~/.local/share/sokki` を削除します。

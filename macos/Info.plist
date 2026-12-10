@@ -60,6 +60,8 @@
 				<string>io.github.gitusp.inputmethod.sokki.Hiragana</string>
 				<key>TISIntendedLanguage</key>
 				<string>ja</string>
+				<key>tsInputModeJISKeyboardShortcutKey</key>
+				<integer>1</integer>
 				<key>tsInputModeScriptKey</key>
 				<string>smJapanese</string>
 				<key>tsInputModePrimaryInScriptKey</key>
@@ -79,6 +81,8 @@
 				<string>io.github.gitusp.inputmethod.sokki.Katakana</string>
 				<key>TISIntendedLanguage</key>
 				<string>ja</string>
+				<key>tsInputModeJISKeyboardShortcutKey</key>
+				<integer>2</integer>
 				<key>tsInputModeScriptKey</key>
 				<string>smJapanese</string>
 				<key>tsInputModePrimaryInScriptKey</key>
@@ -98,6 +102,8 @@
 				<string>io.github.gitusp.inputmethod.sokki.HankakuKatakana</string>
 				<key>TISIntendedLanguage</key>
 				<string>ja</string>
+				<key>tsInputModeJISKeyboardShortcutKey</key>
+				<integer>0</integer>
 				<key>tsInputModeScriptKey</key>
 				<string>smJapanese</string>
 				<key>tsInputModePrimaryInScriptKey</key>
@@ -116,7 +122,9 @@
 				<key>TISInputSourceID</key>
 				<string>io.github.gitusp.inputmethod.sokki.Ascii</string>
 				<key>TISIntendedLanguage</key>
-				<string>ja</string>
+				<string>en</string>
+				<key>tsInputModeJISKeyboardShortcutKey</key>
+				<integer>3</integer>
 				<key>tsInputModeScriptKey</key>
 				<string>smRoman</string>
 				<key>tsInputModePrimaryInScriptKey</key>
@@ -136,6 +144,8 @@
 				<string>io.github.gitusp.inputmethod.sokki.ZenkakuAscii</string>
 				<key>TISIntendedLanguage</key>
 				<string>ja</string>
+				<key>tsInputModeJISKeyboardShortcutKey</key>
+				<integer>0</integer>
 				<key>tsInputModeScriptKey</key>
 				<string>smJapanese</string>
 				<key>tsInputModePrimaryInScriptKey</key>

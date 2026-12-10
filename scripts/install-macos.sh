@@ -1,12 +1,15 @@
 #!/bin/sh
-# Installs build/Sokki.app into ~/Library/Input Methods and registers it with the system.
-# Run scripts/build-macos.sh first. Enabling sokki is left to System Settings.
+# Installs build/Sokki.app into /Library/Input Methods and registers it with the system.
+# Run scripts/build-macos.sh first. Copying into /Library asks for an administrator password.
+# Enabling sokki is left to System Settings.
 #
 # 1. Builds system.dict with `sokki dict build` when `sokki dict check` fails, as when it is
 #    missing or of an older format.
-# 2. Replaces the installed app.
-# 3. Stops a running Sokki, so the system starts the new one on the next key.
-# 4. Registers the app and checks that its five input modes are registered.
+# 2. Replaces the installed app, and removes a copy from ~/Library/Input Methods. On macOS 27,
+#    System Settings did not list Sokki from there.
+# 3. Unregisters build/Sokki.app from LaunchServices, so one app holds the bundle id.
+# 4. Stops a running Sokki, so the system starts the new one on the next key.
+# 5. Registers the app and checks that its five input modes are registered.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,13 +25,14 @@ if [ ! -d "$app" ]; then
 	exit 1
 fi
 
-methods="$HOME/Library/Input Methods"
-dest="$methods/Sokki.app"
-mkdir -p "$methods"
-rm -rf "$dest.new"
-cp -R "$app" "$dest.new"
-rm -rf "$dest"
-mv "$dest.new" "$dest"
+dest="/Library/Input Methods/Sokki.app"
+sudo rm -rf "$dest.new"
+sudo cp -R "$app" "$dest.new"
+sudo rm -rf "$dest"
+sudo mv "$dest.new" "$dest"
+rm -rf "$HOME/Library/Input Methods/Sokki.app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+	-u "$root/$app" || true
 
 pkill -f "$dest/Contents/MacOS/Sokki" || true
 

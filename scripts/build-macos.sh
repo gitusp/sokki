@@ -4,7 +4,8 @@
 # 1. The Rust core as a universal (arm64 + x86_64) static library, build/rust/libsokki_ffi.a.
 # 2. Swift bindings from that library, into the gitignored files under macos/Sources.
 # 3. The Swift package, universal, in release mode.
-# 4. The app bundle: the executable, Info.plist, the mode names, and the mode icons.
+# 4. The app bundle: the executable, Info.plist, the mode names, and the mode icons. It is
+#    signed with SOKKI_SIGN_IDENTITY when set, else ad hoc.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,5 +38,6 @@ cp "$bin/Sokki" "$app/Contents/MacOS/Sokki"
 cp macos/Info.plist "$app/Contents/Info.plist"
 cp -R macos/Resources/. "$app/Contents/Resources/"
 swift scripts/macos-icons.swift "$app/Contents/Resources"
-codesign --force --sign - "$app"
+# Ad hoc unless SOKKI_SIGN_IDENTITY names a certificate, such as "Apple Development".
+codesign --force --sign "${SOKKI_SIGN_IDENTITY:--}" "$app"
 echo "built $root/$app"
