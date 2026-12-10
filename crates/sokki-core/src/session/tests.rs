@@ -1,18 +1,18 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::*;
 use crate::convert::testing::mini_converter;
 use crate::key::parse_keys;
 use crate::view::{PreeditSpan, SpanStyle};
 
-/// A session on the mini dictionary in a client that gives no text.
+/// A session on the mini dictionary.
 fn session_on(config: Config, kana: KanaTable) -> Session {
     let engine = Engine {
         config,
         kana,
         converter: mini_converter(),
     };
-    Session::new(Arc::new(engine), Box::new(|| None))
+    Session::new(Arc::new(engine))
 }
 
 fn session_with(kana: KanaTable) -> Session {
@@ -1099,155 +1099,5 @@ mod keymap {
         let mut s = session_with_config("[keymap.idle]\ncommit = []\nhiragana_mode = [\"C-j\"]\n");
         assert_eq!(type_keys(&mut s, "qn<C-j>"), "ン");
         assert_eq!(s.mode(), InputMode::Hiragana);
-    }
-}
-
-mod context {
-    use super::*;
-
-    #[derive(Default)]
-    struct FieldState {
-        around: Option<Surroundings>,
-        reads: usize,
-    }
-
-    /// A client text field that the test edits. It counts how often the session reads it.
-    #[derive(Clone, Default)]
-    struct Field(Arc<Mutex<FieldState>>);
-
-    impl Field {
-        fn set(&self, around: Option<(&str, &str)>) {
-            self.0.lock().unwrap().around = around.map(|(before, after)| Surroundings {
-                before: before.into(),
-                after: after.into(),
-            });
-        }
-
-        fn reads(&self) -> usize {
-            self.0.lock().unwrap().reads
-        }
-
-        fn session(&self) -> Session {
-            self.session_on(Config::default())
-        }
-
-        fn session_on(&self, config: Config) -> Session {
-            let engine = Engine {
-                config,
-                kana: KanaTable::builtin(),
-                converter: mini_converter(),
-            };
-            Session::new(Arc::new(engine), Box::new(self.clone()))
-        }
-    }
-
-    impl SurroundingText for Field {
-        fn read(&self) -> Option<Surroundings> {
-            let mut field = self.0.lock().unwrap();
-            field.reads += 1;
-            field.around.clone()
-        }
-    }
-
-    /// Steps through the focused bunsetsu's candidates until `surface` is selected.
-    fn pick(s: &mut Session, surface: &str) {
-        for _ in 0..50 {
-            if focused_text(s) == surface {
-                return;
-            }
-            type_keys(s, "<space>");
-        }
-        panic!("{surface} is not a candidate");
-    }
-
-    #[test]
-    fn the_text_before_keys_what_a_reading_learns() {
-        let field = Field::default();
-        let mut s = field.session();
-        let choices = [("手紙を", "書く"), ("絵を", "描く")];
-        for (before, verb) in choices {
-            field.set(Some((before, "")));
-            type_keys(&mut s, "KaKu");
-            pick(&mut s, verb);
-            assert_eq!(type_keys(&mut s, "<enter>"), verb);
-        }
-        for (before, verb) in choices {
-            field.set(Some((before, "")));
-            type_keys(&mut s, "KaKu");
-            assert_eq!(focused_text(&s), verb, "after {before}");
-            type_keys(&mut s, "<C-g><C-g>");
-        }
-    }
-
-    #[test]
-    fn the_word_before_can_change_the_best_candidate() {
-        let field = Field::default();
-        let mut s = field.session();
-        type_keys(&mut s, "Uri<space>");
-        assert_eq!(focused_text(&s), "瓜");
-        type_keys(&mut s, "<C-g><C-g>");
-        field.set(Some(("絵を", "")));
-        type_keys(&mut s, "Uri<space>");
-        assert_eq!(focused_text(&s), "売り");
-    }
-
-    #[test]
-    fn the_text_after_can_change_the_best_candidate() {
-        let field = Field::default();
-        let mut s = field.session();
-        type_keys(&mut s, "Kaki<space>");
-        assert_eq!(focused_text(&s), "下記");
-        type_keys(&mut s, "<C-g><C-g>");
-        field.set(Some(("", "ます")));
-        type_keys(&mut s, "Kaki<space>");
-        assert_eq!(focused_text(&s), "書き");
-    }
-
-    #[test]
-    fn a_trigger_converts_with_the_text_before_and_nothing_after() {
-        let field = Field::default();
-        let config = Config::parse("convert_triggers = \"。\"\n", "config.toml".into()).unwrap();
-        let mut s = field.session_on(config);
-        field.set(Some(("", "ます")));
-        type_keys(&mut s, "Kaki<space>");
-        assert_eq!(focused_text(&s), "書き");
-        type_keys(&mut s, "<C-g><C-g>Kaki.");
-        assert_eq!(focused_text(&s), "下記");
-        type_keys(&mut s, "<C-g><C-g>");
-        field.set(Some(("絵を", "ます")));
-        type_keys(&mut s, "Uri.");
-        assert_eq!(focused_text(&s), "売り");
-    }
-
-    #[test]
-    fn no_text_converts_like_an_empty_text_field() {
-        let field = Field::default();
-        let mut s = field.session();
-        field.set(Some(("絵を", "")));
-        type_keys(&mut s, "Uri<space><C-g><C-g>");
-        field.set(None);
-        type_keys(&mut s, "Uri<space>");
-        let without_text = s.view();
-        type_keys(&mut s, "<C-g><C-g>");
-        field.set(Some(("", "")));
-        type_keys(&mut s, "Uri<space>");
-        assert_eq!(without_text, s.view());
-        assert_eq!(focused_text(&s), "瓜");
-    }
-
-    #[test]
-    fn a_conversion_keeps_the_text_it_read_when_it_started() {
-        let field = Field::default();
-        let mut s = field.session();
-        field.set(Some(("", "ます")));
-        type_keys(&mut s, "Kaki<space>");
-        assert_eq!(focused_text(&s), "書き");
-        field.set(None);
-        type_keys(&mut s, "<S-left><S-right>");
-        assert_eq!(focused_text(&s), "書き");
-        assert_eq!(field.reads(), 1);
-        type_keys(&mut s, "<bs><space>");
-        assert_eq!(field.reads(), 2, "a new conversion reads the field again");
-        assert_eq!(focused_text(&s), "下記");
     }
 }

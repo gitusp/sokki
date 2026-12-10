@@ -1,4 +1,3 @@
-mod context;
 mod history;
 mod lattice;
 mod nbest;
@@ -7,7 +6,6 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
-pub use context::Context;
 pub use history::History;
 
 use std::cmp::{Ordering, Reverse};
@@ -135,7 +133,7 @@ impl Converter {
                 first_end.is_none_or(|e| !crosses(e))
                     && okuri.is_none_or(|o| keeps_okuri(node, o, req.reading, &at))
             });
-            let path = lat.best_path(&self.dict, Some(req.left.rid), req.right)?;
+            let path = lat.best_path(&self.dict, req.left.rid, req.right)?;
             Some((lat, path, okuri))
         };
         let okuri = req.okuri.filter(|&o| o > req.from && o < len);

@@ -1,10 +1,10 @@
-use crate::convert::{Candidate, Context, Request, Segment};
+use crate::convert::{Candidate, EOS, Left, Request, Segment};
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
 use crate::keymap::{self, Action, CandidateLabels};
 use crate::view::{CandidateList, PreeditSpan, SpanStyle, View};
 
-use super::{Engine, InputMode, Response, SurroundingText};
+use super::{Engine, InputMode, Response};
 
 #[derive(Debug)]
 pub(super) enum State {
@@ -44,8 +44,6 @@ enum Okuri {
 pub(super) struct Converting {
     reading: String,
     source: Source,
-    /// The client's text around the reading, read once when this conversion started.
-    context: Context,
     segments: Vec<SegmentState>,
     focus: usize,
     window: bool,
@@ -85,20 +83,14 @@ fn plain_char(ev: KeyEvent) -> Option<char> {
 
 pub(super) struct Step<'a> {
     engine: &'a Engine,
-    text: &'a dyn SurroundingText,
     mode: &'a mut InputMode,
     pub(super) out: Response,
 }
 
 impl<'a> Step<'a> {
-    pub(super) fn new(
-        engine: &'a Engine,
-        text: &'a dyn SurroundingText,
-        mode: &'a mut InputMode,
-    ) -> Self {
+    pub(super) fn new(engine: &'a Engine, mode: &'a mut InputMode) -> Self {
         Step {
             engine,
-            text,
             mode,
             out: Response {
                 handled: true,
@@ -434,28 +426,22 @@ impl<'a> Step<'a> {
         if reading.is_empty() {
             return State::default();
         }
-        let around = self.text.read().unwrap_or_default();
-        let after = match trigger {
-            Some(_) => "",
-            None => &around.after,
-        };
         let converter = &self.engine.converter;
-        let context = converter.context(&around.before, after);
+        let left = Left { text: "", rid: 0 };
         let segments = match source {
             Source::Kana { okuri } => converter.convert(&Request {
                 reading: &reading,
                 from: 0,
                 first_end: None,
                 okuri,
-                left: context.left(),
-                right: &context.right,
+                left,
+                right: EOS,
             }),
-            Source::Abbrev => vec![converter.convert_abbrev(&reading, context.left())],
+            Source::Abbrev => vec![converter.convert_abbrev(&reading, left)],
         };
         State::Converting(Converting {
             reading,
             source,
-            context,
             segments: segments.into_iter().map(SegmentState::new).collect(),
             focus: 0,
             window: false,
@@ -480,7 +466,7 @@ impl<'a> Step<'a> {
         };
         let left = match v.focus.checked_sub(1) {
             Some(prev) => v.segments[prev].candidate().as_left(),
-            None => v.context.left(),
+            None => Left { text: "", rid: 0 },
         };
         let fresh = self.engine.converter.convert(&Request {
             reading: &v.reading,
@@ -488,7 +474,7 @@ impl<'a> Step<'a> {
             first_end: Some(end),
             okuri,
             left,
-            right: &v.context.right,
+            right: EOS,
         });
         v.segments.truncate(v.focus);
         v.segments.extend(fresh.into_iter().map(SegmentState::new));
@@ -538,9 +524,7 @@ impl<'a> Step<'a> {
             .iter()
             .map(|s| (v.segment_reading(&s.segment), s.candidate()))
             .collect();
-        self.engine
-            .converter
-            .commit(&v.context.left_bunsetsu, &chosen);
+        self.engine.converter.commit("", &chosen);
         for (_, candidate) in chosen {
             self.out.commit.push_str(&candidate.surface);
         }

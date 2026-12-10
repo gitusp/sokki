@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sokki_core::dict::{self, Source, SystemDict};
-use sokki_core::{Context, Converter, History, Paths, Request, Segment};
+use sokki_core::{Converter, EOS, History, Left, Paths, Request, Segment};
 
 use crate::{paths, take_option, take_switch};
 
@@ -147,20 +147,20 @@ fn open_dict(paths: &Paths) -> Result<SystemDict, String> {
     SystemDict::open(&path).map_err(|e| format!("{}: {e}. {}", path.display(), e.remedy()))
 }
 
-fn convert_whole(converter: &Converter, context: &Context, reading: &str) -> Vec<Segment> {
+fn convert_from_start(converter: &Converter, reading: &str) -> Vec<Segment> {
     converter.convert(&Request {
         reading,
         from: 0,
         first_end: None,
         okuri: None,
-        left: context.left(),
-        right: &context.right,
+        left: Left { text: "", rid: 0 },
+        right: EOS,
     })
 }
 
 fn fault_in_dictionary(converter: &Converter, rows: &[(&str, &str)]) {
     for (input, _) in rows {
-        convert_whole(converter, &Context::default(), input);
+        convert_from_start(converter, input);
     }
 }
 
@@ -173,19 +173,13 @@ fn top_surface(segments: &[Segment]) -> String {
 
 pub fn convert(mut args: Vec<String>) -> Result<(), String> {
     let paths = paths(&mut args)?;
-    let before = take_option(&mut args, "--before")?.unwrap_or_default();
-    let after = take_option(&mut args, "--after")?.unwrap_or_default();
     let [reading] = &args[..] else {
-        return Err(
-            "usage: sokki convert [--before <text>] [--after <text>] [--data-dir <dir>] <reading>"
-                .into(),
-        );
+        return Err("usage: sokki convert [--data-dir <dir>] <reading>".into());
     };
     let history_path = paths.history_file();
     let history = History::load(&history_path).map_err(io_error(&history_path))?;
     let converter = Converter::new(open_dict(&paths)?, history, None);
-    let context = converter.context(&before, &after);
-    let segments = convert_whole(&converter, &context, reading);
+    let segments = convert_from_start(&converter, reading);
     println!("{}", top_surface(&segments));
     let chars: Vec<char> = reading.chars().collect();
     for segment in &segments {
@@ -227,7 +221,7 @@ pub fn eval(mut args: Vec<String>) -> Result<(), String> {
     let mut failures = Vec::new();
     for (input, expected) in &rows {
         let started = Instant::now();
-        let segments = convert_whole(&converter, &Context::default(), input);
+        let segments = convert_from_start(&converter, input);
         times.push(started.elapsed());
         let got = top_surface(&segments);
         if got != *expected {

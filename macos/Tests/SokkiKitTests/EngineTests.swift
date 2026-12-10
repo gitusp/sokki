@@ -40,7 +40,7 @@ final class EngineTests: XCTestCase {
 
     /// Types Shift+k, a, Shift+k, u, Return as key events through KeyMapping and the FFI.
     func testKaKuThenReturnCommitsTheVerb() throws {
-        let session = SokkiSession(engine: try realEngine(), text: FixedText(nil))
+        let session = SokkiSession(engine: try realEngine())
         let events = [
             keyDown(kVK_ANSI_K, "K", [.shift]),
             keyDown(kVK_ANSI_A, "a"),
@@ -56,45 +56,6 @@ final class EngineTests: XCTestCase {
         }
         XCTAssertEqual(committed, "書く")
         XCTAssertEqual(session.view().preedit, [])
-    }
-
-    /// The session reads the text through the Swift `SurroundingText` once, as ▽ turns into ▼.
-    func testTheTextBeforeReachesTheConversion() throws {
-        let engine = try realEngine()
-        func convertUri(_ around: Surroundings?) throws -> (String, Int) {
-            let text = FixedText(around)
-            let session = SokkiSession(engine: engine, text: text)
-            let events = [
-                keyDown(kVK_ANSI_U, "U", [.shift]),
-                keyDown(kVK_ANSI_R, "r"),
-                keyDown(kVK_ANSI_I, "i"),
-                keyDown(kVK_Space, " "),
-            ]
-            for event in events {
-                _ = press(session, event)
-            }
-            return (session.view().preedit[1].text, text.reads)
-        }
-        let (alone, readsAlone) = try convertUri(nil)
-        XCTAssertEqual(alone, "瓜")
-        XCTAssertEqual(readsAlone, 1)
-        let (afterPicture, _) = try convertUri(Surroundings(before: "絵を", after: ""))
-        XCTAssertEqual(afterPicture, "売り")
-    }
-}
-
-/// A client text field that gives fixed text and counts how often the session reads it.
-private final class FixedText: SurroundingText, @unchecked Sendable {
-    private let around: Surroundings?
-    private(set) var reads = 0
-
-    init(_ around: Surroundings?) {
-        self.around = around
-    }
-
-    func read() -> Surroundings? {
-        reads += 1
-        return around
     }
 }
 
