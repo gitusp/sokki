@@ -119,10 +119,12 @@ impl Converter {
             return Vec::new();
         }
         let first_end = req.first_end.filter(|&e| e > req.from && e <= len);
+        let reading_ends_bunsetsu = req.okuri.is_none() && req.right == EOS;
         let input = Input {
             reading: req.reading,
             from: req.from,
             left_text: req.left.text,
+            ends_bunsetsu: reading_ends_bunsetsu,
         };
         let solve = |okuri: Option<usize>| {
             let lat = Lattice::build(&self.dict, &history, &input, |node| {
@@ -174,6 +176,7 @@ impl Converter {
                     None => req.right,
                 },
                 reject_inner_boundaries: !(i == 0 && first_end.is_some()),
+                ends_bunsetsu: end < len || reading_ends_bunsetsu,
             };
             let mut candidates = nbest::candidates(&lat, &self.dict, &span);
             let reading = &req.reading[at[start]..at[end]];
