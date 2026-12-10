@@ -96,7 +96,7 @@ XDG Base Directory に置きます。macOS でも同じ場所です。
 
 | パス | 中身 |
 | --- | --- |
-| `~/.config/sokki/config.toml` | `kana_rule` (かなテーブルのファイル名)、`candidate_labels` (候補窓で候補を選ぶキー)、`[keymap.<文脈>]` (キーバインド) |
+| `~/.config/sokki/config.toml` | `kana_rule` (かなテーブルのファイル名)、`candidate_labels` (候補窓で候補を選ぶキー)、`convert_triggers` (▽ の変換を始める文字)、`[keymap.<文脈>]` (キーバインド) |
 | `~/.config/sokki/kana-rule.conf` | かなテーブル。macSKK の `kana-rule.conf` と同じ形式で、`<okuri>` と `<shift>` も使える |
 | `~/.local/share/sokki/history.tsv` | 学習履歴 |
 
@@ -104,6 +104,7 @@ XDG Base Directory に置きます。macOS でも同じ場所です。
 
 ```toml
 candidate_labels = "asdfjkl"
+convert_triggers = "、。"
 
 [keymap.idle]
 ascii_mode = ["C-;"]
@@ -113,6 +114,7 @@ prev_candidate = ["S-space", "up", "C-p"]
 ```
 
 - `candidate_labels` は、重複しない印字可能な文字を 1〜9 個並べます。既定は `"123456789"` です。文字の数が候補窓の 1 ページの候補数になります。
+- `convert_triggers` に並べた文字が ▽ の読みの末尾に出ると、Space を押さずに変換します。`"、。"` なら、`Kyouhaiitenkidesune.` で「▼今日はいい天気ですね。」になります。文字は読みに含めず、文節のあとに確定します。キーではなく、かなテーブルが出した文字で決まります。`,` をそのまま出し、`z,` で「、」を出すテーブルなら、`z,` で変換します。既定は `""` で、どの文字でも変換しません。
 - `[keymap.<文脈>]` に書いたアクションは、既定のキーを置き換えます。`[]` と書くとキーがなくなります。
 - 既定のキーバインドと、文脈ごとに使えるアクションは [crates/sokki-core/src/keymap.toml](crates/sokki-core/src/keymap.toml) にあります。書き方の詳細は [docs/design.md](docs/design.md) の「キーバインド」にあります。
 
