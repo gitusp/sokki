@@ -366,6 +366,23 @@ mod converting {
     }
 
     #[test]
+    fn okurigana_may_stop_inside_the_inflected_word() {
+        assert_eq!(typed("OmoKatta"), "重かった");
+        assert_eq!(typed("TakaKatta"), "高かった");
+    }
+
+    #[test]
+    fn okurigana_prefers_a_word_that_ends_with_it() {
+        assert_eq!(typed("HajiMeru"), "始める", "not 初め cut from 初めて");
+    }
+
+    #[test]
+    fn okurigana_may_start_the_next_word() {
+        assert_eq!(typed("KiMasu"), "来ます");
+        assert_eq!(typed("KiTa<enter>"), "来た");
+    }
+
+    #[test]
     fn an_okuri_rule_splits_reading_and_okurigana() {
         let table = KanaTable::parse("#!use-default\ngq,が<okuri>い\n").unwrap();
         let mut s = session_with(table);

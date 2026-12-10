@@ -224,9 +224,19 @@ fn okurigana_no_word_can_keep_is_dropped() {
     let conv = mini_converter();
     let segments = conv.convert(&Request {
         okuri: Some(2),
-        ..request("てがみ", START)
+        ..request("がっこう", START)
     });
-    assert_eq!(tops(&segments), [(0, 3, "手紙")]);
+    assert_eq!(tops(&segments), [(0, 4, "学校")]);
+}
+
+#[test]
+fn a_word_cut_at_the_reading_end_is_a_candidate_only_with_okurigana() {
+    let conv = mini_converter();
+    assert_eq!(top(&conv, START, "おもか", Some(2)), "重か");
+    for segment in conv.convert(&request("おもか", START)) {
+        let list = surfaces(&segment);
+        assert!(!list.contains(&"重か"), "{list:?}");
+    }
 }
 
 #[test]
@@ -245,12 +255,12 @@ fn okurigana_drops_the_reading_in_kana_when_a_word_keeps_the_okurigana() {
     );
 
     let segments = conv.convert(&Request {
-        okuri: Some(1),
-        ..request("うに", START)
+        okuri: Some(2),
+        ..request("がっこ", START)
     });
     assert_eq!(
         segments.iter().map(surfaces).collect::<Vec<_>>(),
-        [["うに"]]
+        [["ガッコ"]]
     );
 }
 
