@@ -22,6 +22,8 @@ pub enum Context {
     Converting,
     /// Registering a word, for the keys the input inside the registration does not take.
     Registering,
+    /// `▼` asking whether to forget its focused candidate.
+    Purging,
 }
 
 /// A command a key triggers. `docs/design.md` describes each one per context.
@@ -65,6 +67,9 @@ pub enum Action {
     /// Starts registering a word for the focused bunsetsu's reading, as SKK does past the last
     /// candidate.
     Register,
+    /// Asks to forget the focused candidate: the word the user registered and what sokki
+    /// learned, as SKK's `X`.
+    Purge,
 }
 
 /// `[keymap.<context>]` tables as written: context name, then action name, then keys.
