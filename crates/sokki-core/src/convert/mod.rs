@@ -209,9 +209,9 @@ impl Converter {
     pub fn convert_abbrev(&self, text: &str, left: Left) -> Segment {
         let lower = text.to_ascii_lowercase();
         let full: String = text.chars().map(chars::to_zenkaku_ascii).collect();
-        let mut surfaces = self.dict.abbrev(text);
+        let mut surfaces = self.dict.skk_words(text);
         if lower != text {
-            surfaces.extend(self.dict.abbrev(&lower));
+            surfaces.extend(self.dict.skk_words(&lower));
         }
         surfaces.extend([text, full.as_str()]);
         let unknown = self.dict.unknown_id();

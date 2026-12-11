@@ -68,7 +68,7 @@ fn a_built_file_opens_from_disk_and_from_memory_alike() {
             entries: 5,
             readings: 4,
             pos_ids: 5,
-            abbrev_keys: 1
+            skk_keys: 1
         }
     );
     let dir = TempDir::new();
@@ -81,7 +81,8 @@ fn a_built_file_opens_from_disk_and_from_memory_alike() {
         assert_eq!(dict.connection(VERB, CASE), 303);
         assert!(!dict.is_boundary(NOUN, CASE));
         assert_eq!(dict.prefix_penalty(CASE), 3000);
-        assert_eq!(dict.abbrev("kaku"), ["核", "カク"]);
+        assert_eq!(dict.skk_words("kaku"), ["核", "カク"]);
+        assert_eq!(dict.pos_name(VERB), NAMES[3]);
     }
 }
 
@@ -200,29 +201,46 @@ fn the_mini_fixture_compiles_and_finds_real_words() {
 }
 
 #[test]
-fn abbrev_keys_are_printable_ascii_without_number_templates() {
+fn skk_keys_are_readings_and_abbrev_texts_without_number_templates() {
     let dict = mini_dict();
-    assert_eq!(dict.abbrev("import"), ["インポート"]);
+    assert_eq!(dict.skk_words("import"), ["インポート"]);
     assert_eq!(
-        dict.abbrev("interface"),
+        dict.skk_words("interface"),
         ["インターフェース", "インタフェース", "界面"]
     );
-    assert!(dict.abbrev("#f").is_empty(), "`#` marks a number template");
-    assert!(dict.abbrev("あい").is_empty(), "the key is not ASCII");
+    assert_eq!(dict.skk_words("あい"), ["愛"]);
+    assert!(
+        dict.skk_words("#f").is_empty(),
+        "`#` marks a number template"
+    );
 }
 
 #[test]
-fn lisp_candidates_are_dropped_with_keys_they_leave_empty() {
-    let dict = mini_dict();
-    assert_eq!(dict.abbrev("io"), ["入出力"]);
-    assert!(dict.abbrev("lisp").is_empty());
+fn lisp_empty_and_repeated_candidates_are_dropped_with_keys_they_leave_empty() {
+    let mut src = source();
+    src.skk_jisyo = r#"{"okuri_nasi": {"io": ["(concat \"I\\057O\")", "入出力", "", "入出力"],
+                                       "lisp": ["(skk-version)"]}}"#
+        .into();
+    let (bytes, stats) = compile(&src);
+    let dict = SystemDict::from_bytes(bytes).unwrap();
+    assert_eq!(dict.skk_words("io"), ["入出力"]);
+    assert!(dict.skk_words("lisp").is_empty());
+    assert_eq!(stats.skk_keys, 1);
 }
 
 #[test]
-fn abbrev_lookup_wants_the_whole_key_in_its_case() {
+fn skk_lookup_wants_the_whole_key_in_its_case() {
     let dict = mini_dict();
-    assert_eq!(dict.abbrev("Windows"), ["ウィンドウズ"]);
-    assert!(dict.abbrev("Import").is_empty());
-    assert!(dict.abbrev("impor").is_empty());
-    assert!(dict.abbrev("imports").is_empty());
+    assert_eq!(dict.skk_words("Windows"), ["ウィンドウズ"]);
+    assert!(dict.skk_words("Import").is_empty());
+    assert!(dict.skk_words("impor").is_empty());
+    assert!(dict.skk_words("imports").is_empty());
+}
+
+#[test]
+fn every_pos_id_keeps_its_id_def_name() {
+    let dict = SystemDict::from_bytes(compile(&source()).0).unwrap();
+    for (id, name) in NAMES.iter().enumerate() {
+        assert_eq!(dict.pos_name(id as PosId), *name);
+    }
 }

@@ -79,12 +79,12 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
     })?;
     let size = std::fs::metadata(&out).map_err(io_error(&out))?.len();
     println!(
-        "wrote {}: {} entries, {} readings, {} POS ids, {} abbrev keys, {:.1} MB, in {:.2} s",
+        "wrote {}: {} entries, {} readings, {} POS ids, {} SKK-JISYO.L keys, {:.1} MB, in {:.2} s",
         out.display(),
         stats.entries,
         stats.readings,
         stats.pos_ids,
-        stats.abbrev_keys,
+        stats.skk_keys,
         size as f64 / 1e6,
         started.elapsed().as_secs_f64(),
     );
