@@ -24,6 +24,8 @@ use rank::{Filling, K_WORD, Tier};
 
 const UNKNOWN_COST: i32 = 10_000;
 const MAX_CANDIDATES: usize = 50;
+/// What a registered word costs in the lattice when no 名詞,一般 entry has its reading.
+const REGISTERED_COST: i32 = 7200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -210,7 +212,8 @@ impl Converter {
             .and_then(|h| h.reseg(reading));
         let one_unit = marked_whole
             && (okuri.is_some() || first_end.is_some() || reseg.is_some_and(|r| r.len() == 1));
-        let lattice = self.lattice(req, &at, okuri, cut);
+        let parts = self.registered_parts(reading, &at, from);
+        let lattice = self.lattice(req, &at, okuri, cut, &parts);
 
         let (listed, registered) = match okuri {
             None if marked_whole => (
@@ -327,12 +330,37 @@ impl Converter {
             .collect()
     }
 
+    /// The words the user registered for each part of `reading` from `from` on, as
+    /// `(start, end, word)` in chars, by start.
+    fn registered_parts(
+        &self,
+        reading: &str,
+        at: &[usize],
+        from: usize,
+    ) -> Vec<(usize, usize, String)> {
+        let user_dict = self.user_dict();
+        let len = at.len() - 1;
+        let mut parts = Vec::new();
+        for x in from..len {
+            for y in x + 1..=len {
+                let words = user_dict.words(&reading[at[x]..at[y]]);
+                parts.extend(words.into_iter().map(|word| (x, y, word)));
+            }
+        }
+        parts
+    }
+
+    /// A registered word is a 名詞,一般 node, the POS characters no entry covers get too. It
+    /// costs 1 less than the cheapest 名詞,一般 entry for its reading, so it wins wherever that
+    /// entry would, and `REGISTERED_COST` when the reading has none. A word of another POS for
+    /// the reading, as 今日 for きょう, keeps its place in a sentence.
     fn lattice<'a>(
         &'a self,
         req: &Request<'a>,
         at: &[usize],
         okuri: Option<usize>,
         cut: Option<usize>,
+        registered: &'a [(usize, usize, String)],
     ) -> Lattice<'a> {
         let reading = req.reading;
         let len = at.len() - 1;
@@ -345,17 +373,31 @@ impl Converter {
             Some(k) if x >= k => surface == sub(x, y) && self.grammar.okuri(lid),
             Some(k) => surface.len() > sub(k, y).len() && surface.ends_with(sub(k, y)),
         };
+        let noun = self.dict.unknown_id();
         let mut nodes: Vec<Node<'a>> = Vec::new();
         for x in req.from..len {
             let first = nodes.len();
+            let mine = registered.iter().filter(|(start, ..)| *start == x);
+            let has_mine = mine.clone().next().is_some();
+            let mut cheapest: HashMap<usize, i32> = HashMap::new();
             self.dict.for_each_prefix(&reading[at[x]..], |bytes, e| {
                 let Some(y) = char_at(at[x] + bytes) else {
                     return;
                 };
+                if has_mine && e.lid == noun && e.rid == noun {
+                    let cost = cheapest.entry(y).or_insert(e.cost.into());
+                    *cost = (*cost).min(e.cost.into());
+                }
                 if !crosses_cut(x, y) && keeps_okuri(x, y, e.surface, e.lid) {
                     nodes.push(word(x, y, e.lid, e.rid, e.cost.into(), e.surface));
                 }
             });
+            for (_, y, surface) in mine {
+                if !crosses_cut(x, *y) && keeps_okuri(x, *y, surface, noun) {
+                    let cost = cheapest.get(y).map_or(REGISTERED_COST, |c| c - 1);
+                    nodes.push(word(x, *y, noun, noun, cost, surface));
+                }
+            }
             if let Some(k) = okuri.filter(|_| !crosses_cut(x, len)) {
                 let mut open: Vec<Node<'a>> = Vec::new();
                 let mut index: HashMap<(&'a str, PosId), usize> = HashMap::new();
