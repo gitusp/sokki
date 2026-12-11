@@ -55,7 +55,12 @@ fn stem_of<'a>(surface: &'a str, tail: &str) -> Option<&'a str> {
         .or_else(|| surface.strip_suffix(chars::hira_to_kata(tail).as_str()))
 }
 
-/// Learns each bunsetsu after the one before it, the first after `prev`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Commit {
+    Alone,
+    InSentence,
+}
+
 pub(crate) fn learn_commit(
     history: &mut History,
     grammar: &Grammar,
@@ -64,25 +69,24 @@ pub(crate) fn learn_commit(
     units: &[Taught],
     stamp: u64,
 ) {
-    let single = units.len() == 1;
+    let commit = match units {
+        [_] => Commit::Alone,
+        _ => Commit::InSentence,
+    };
     let mut prev = prev;
     for unit in units {
-        for lesson in lessons(grammar, dict, unit, single) {
+        for lesson in lessons(grammar, dict, unit, commit) {
             history.learn(lesson, prev, stamp);
         }
         prev = unit.surface();
     }
 }
 
-/// The entries committing `unit` writes, `single` when it is committed alone. A bunsetsu with
-/// okurigana, typed or read off its surface, is kept okuri-ari as SKK keeps it, under its
-/// headword and its dictionary form's. A single bunsetsu is also kept okuri-nasi under its
-/// whole reading, as SKK keeps a ▽ without okurigana. An abbrev is okuri-nasi under its text.
 pub(crate) fn lessons(
     grammar: &Grammar,
     dict: &SystemDict,
     unit: &Taught,
-    single: bool,
+    commit: Commit,
 ) -> Vec<Lesson> {
     let nasi = |key: &str, word: &str| Lesson {
         key: key.to_string(),
@@ -110,7 +114,7 @@ pub(crate) fn lessons(
         }
         None => {
             let ari = ari_unit(r, s);
-            if single || ari.is_none() {
+            if commit == Commit::Alone || ari.is_none() {
                 lessons.push(nasi(r, s));
             }
             ari.map(|a| (a.key, a.word, a.kana, a.stem))

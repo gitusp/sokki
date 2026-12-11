@@ -16,7 +16,6 @@ pub(super) enum State {
     /// SKK's abbrev `▽`: the text as typed.
     Abbrev(String),
     Converting(Converting),
-    /// SKK's "Really purge?": the `▼` asking whether to forget its focused candidate.
     Purging(Converting),
     Registering(Box<Registering>),
 }
@@ -486,7 +485,7 @@ impl<'a> Step<'a> {
             return self.start_abbrev_conversion(v.reading);
         };
         let end = v.segments[v.focus].segment.end;
-        let mut fresh = self.reconvert(&v, end, okuri);
+        let mut fresh = self.reconvert_from_focus(&v, end, okuri);
         v.segments[v.focus] = SegmentState::new(fresh.swap_remove(0));
         v.window = false;
         State::Converting(v)
@@ -619,15 +618,18 @@ impl<'a> Step<'a> {
         else {
             return;
         };
-        let fresh = self.reconvert(v, end, okuri);
+        let fresh = self.reconvert_from_focus(v, end, okuri);
         v.segments.truncate(v.focus);
         v.segments.extend(fresh.into_iter().map(SegmentState::new));
         v.window = false;
     }
 
-    /// Converts the reading again from the focused bunsetsu's start, with its first bunsetsu
-    /// ending at `end`, after the bunsetsu before it as selected.
-    fn reconvert(&self, v: &Converting, end: usize, okuri: Option<usize>) -> Vec<Segment> {
+    fn reconvert_from_focus(
+        &self,
+        v: &Converting,
+        first_end: usize,
+        okuri: Option<usize>,
+    ) -> Vec<Segment> {
         let left = match v.focus.checked_sub(1) {
             Some(prev) => v.segments[prev].candidate().as_left(),
             None => self.context.left(),
@@ -635,7 +637,7 @@ impl<'a> Step<'a> {
         self.engine.converter.convert(&Request {
             reading: &v.reading,
             from: v.segments[v.focus].segment.start,
-            first_end: Some(end),
+            first_end: Some(first_end),
             okuri,
             left,
         })

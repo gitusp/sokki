@@ -48,8 +48,6 @@ pub(crate) struct Okuri {
     pub head: String,
 }
 
-/// An entry that committing a bunsetsu writes, whatever bunsetsu came before it. Okuri-nasi when
-/// `okuri` is None.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Lesson {
     pub key: String,
@@ -237,7 +235,6 @@ impl History {
         self.resegs.get(reading).map(|r| r.ends.as_slice())
     }
 
-    /// Keeps `lesson` after the bunsetsu `prev`, in place of the one kept after it before.
     pub(crate) fn learn(&mut self, lesson: Lesson, prev: &str, stamp: u64) {
         self.last_stamp = self.last_stamp.max(stamp);
         let Lesson { key, word, okuri } = lesson;
@@ -259,7 +256,6 @@ impl History {
         self.evict();
     }
 
-    /// Whether `lesson` is kept after any bunsetsu.
     pub(crate) fn knows(&self, lesson: &Lesson) -> bool {
         let entries = match lesson.okuri {
             Some(_) => self.ari(&lesson.key),
@@ -268,7 +264,6 @@ impl History {
         entries.iter().any(|e| lesson.is(e))
     }
 
-    /// Drops `lesson` after every bunsetsu, and its key when no entry is left there.
     pub(crate) fn forget(&mut self, lesson: &Lesson) {
         let map = self.table(lesson.okuri.is_some());
         let Some(entries) = map.get_mut(&lesson.key) else {

@@ -19,7 +19,7 @@ use crate::dict::{PosId, SystemDict, UserDict};
 use crate::kana::chars;
 use grammar::Grammar;
 use lattice::{End, Frame, INFINITE, Kana, Lattice, Node};
-use learn::Lookup;
+use learn::{Commit, Lookup};
 use rank::{Filling, K_WORD, Tier};
 
 const UNKNOWN_COST: i32 = 10_000;
@@ -767,7 +767,7 @@ impl Converter {
             }
             None => false,
         };
-        let lessons = learn::lessons(&self.grammar, &self.dict, what, true);
+        let lessons = learn::lessons(&self.grammar, &self.dict, what, Commit::Alone);
         let history = self.history();
         registered || lessons.iter().any(|lesson| history.knows(lesson))
     }
@@ -781,7 +781,7 @@ impl Converter {
             Some(Registration::Ari { key, word }) => self.user_dict().remove_okuri(&key, &word),
             None => {}
         }
-        let lessons = learn::lessons(&self.grammar, &self.dict, what, true);
+        let lessons = learn::lessons(&self.grammar, &self.dict, what, Commit::Alone);
         let mut history = self.history();
         for lesson in &lessons {
             history.forget(lesson);
@@ -814,8 +814,6 @@ fn okuri_key(stem: &str, kana: char) -> String {
     key
 }
 
-/// The okuri-ari key of `reading` with okurigana from char `okuri` on, and the okurigana. None
-/// with no stem or no okurigana.
 fn split_okuri(reading: &str, okuri: usize) -> Option<(String, &str)> {
     let stem = &reading[..reading.char_indices().nth(okuri)?.0];
     let okurigana = &reading[stem.len()..];
@@ -823,8 +821,6 @@ fn split_okuri(reading: &str, okuri: usize) -> Option<(String, &str)> {
     (!stem.is_empty()).then(|| (okuri_key(stem, kana), okurigana))
 }
 
-/// Where the user dictionary keeps the word of a bunsetsu: okuri-nasi under its reading or its
-/// abbrev text, or okuri-ari under SKK's key with the word of its stem.
 enum Registration<'a> {
     Nasi { key: &'a str, word: String },
     Ari { key: String, word: String },
