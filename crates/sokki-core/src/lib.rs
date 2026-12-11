@@ -1,5 +1,6 @@
 pub mod config;
 pub mod convert;
+pub mod dates;
 pub mod dict;
 pub mod kana;
 pub mod key;

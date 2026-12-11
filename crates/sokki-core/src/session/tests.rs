@@ -1,17 +1,27 @@
 use std::sync::Arc;
 
+use jiff::civil::{DateTime, date};
+
 use super::*;
 use crate::convert::testing::mini_converter;
 use crate::key::parse_keys;
 use crate::view::{PreeditSpan, SpanStyle};
 
-fn session_on(config: Config, kana: KanaTable) -> Session {
-    let engine = Engine {
+fn new_years_eve() -> DateTime {
+    date(2026, 12, 31).at(15, 4, 0, 0)
+}
+
+fn engine(config: Config, kana: KanaTable) -> Engine {
+    Engine {
         config,
         kana,
         converter: mini_converter(),
-    };
-    Session::new(Arc::new(engine))
+        now: new_years_eve,
+    }
+}
+
+fn session_on(config: Config, kana: KanaTable) -> Session {
+    Session::new(Arc::new(engine(config, kana)))
 }
 
 fn session_with(kana: KanaTable) -> Session {
