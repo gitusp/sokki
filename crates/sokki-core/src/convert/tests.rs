@@ -648,6 +648,25 @@ fn save_writes_the_user_dictionary_after_a_registration() {
 }
 
 #[test]
+fn a_word_registered_with_okurigana_saves_under_the_stem_and_its_consonant() {
+    let dir = TempDir::new();
+    let history = dir.path().join("history.tsv");
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&history)),
+    );
+    conv.register_okuri("ほげる", 2, "歩解");
+    conv.register_okuri("ほげった", 2, "歩解");
+    conv.save().unwrap();
+    let saved = UserDict::load(&dir.path().join("user-dict")).unwrap();
+    assert_eq!(saved.okuri_words("ほげr"), ["歩解"]);
+    assert_eq!(saved.okuri_words("ほげt"), ["歩解"]);
+    assert!(saved.words("ほげ").is_empty());
+}
+
+#[test]
 fn the_oldest_learning_goes_first_past_the_cap() {
     let conv = Converter::new(
         mini_dict(),

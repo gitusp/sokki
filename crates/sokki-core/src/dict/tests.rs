@@ -279,8 +279,37 @@ mod user_dict {
         assert_eq!(dict.words("そっき"), ["sokki", "速記"]);
         assert_eq!(dict.words("すら"), ["a/b;c", "q\"\\", "x y"]);
         assert_eq!(dict.words("いお"), ["I/O"]);
-        assert!(dict.words("かk").is_empty(), "okuri-ari is not looked up");
+        assert!(dict.words("かk").is_empty());
         assert!(dict.words("そ").is_empty());
+    }
+
+    #[test]
+    fn okuri_ari_words_leave_out_the_blocks_for_one_okurigana() {
+        let dir = TempDir::new();
+        let (_, dict) = dict_with(&dir, ";; okuri-ari entries.\nかk /書/[く/描/]/欠/\n");
+        assert_eq!(dict.okuri_words("かk"), ["書", "欠"]);
+        assert!(dict.okuri_words("か").is_empty());
+        assert!(dict.words("かk").is_empty());
+    }
+
+    #[test]
+    fn an_okuri_ari_registration_goes_first_and_saves_under_okuri_ari() {
+        let dir = TempDir::new();
+        let (path, mut dict) = dict_with(&dir, WRITTEN);
+        dict.register_okuri("ほげr", "歩解");
+        dict.register_okuri("かk", "掻");
+        dict.register_okuri("かk", "書");
+        assert_eq!(dict.okuri_words("ほげr"), ["歩解"]);
+        assert_eq!(dict.okuri_words("かk"), ["書", "掻"]);
+        assert!(dict.words("ほげr").is_empty());
+        dict.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            saved.contains(
+                "\n;; okuri-ari entries.\nかk /書/掻/[く/書/]/\nほげr /歩解/\n;; okuri-nasi entries.\n"
+            ),
+            "{saved}"
+        );
     }
 
     #[test]

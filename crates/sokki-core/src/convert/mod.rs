@@ -666,6 +666,18 @@ impl Converter {
         self.user_dict().register(key, word);
     }
 
+    /// Registers `word` for `reading` with okurigana from char `okuri` on, as SKK's okuri-ari
+    /// entry: the stem and the consonant of the okurigana, as ほげr for ほげる. `word` stands for
+    /// the stem alone. Without a stem or okurigana there is nothing to register.
+    pub fn register_okuri(&self, reading: &str, okuri: usize, word: &str) {
+        let stem: String = reading.chars().take(okuri).collect();
+        let Some(kana) = reading.chars().nth(okuri).filter(|_| okuri > 0) else {
+            return;
+        };
+        self.user_dict()
+            .register_okuri(&okuri_key(&stem, kana), word);
+    }
+
     /// Writes the learning history, and the user dictionary when a registration changed it.
     /// Nothing else writes files.
     pub fn save(&self) -> std::io::Result<()> {
@@ -683,6 +695,13 @@ impl Converter {
             .save(&files.user_dict)
             .map_err(failed(&files.user_dict))
     }
+}
+
+/// SKK's okuri-ari key: the stem and the consonant of the okurigana's first kana.
+fn okuri_key(stem: &str, kana: char) -> String {
+    let mut key = stem.to_string();
+    key.push(grammar::consonant(kana));
+    key
 }
 
 fn word(start: usize, end: usize, lid: PosId, rid: PosId, cost: i32, surface: &str) -> Node<'_> {

@@ -9,7 +9,6 @@ const NASI: &str = ";; okuri-nasi entries.";
 
 /// The words the user registered, in `user-dict`, an SKK-JISYO file in UTF-8. Candidates stay
 /// as the file writes them, so that a save gives them back unchanged, and are read on lookup.
-/// okuri-ari entries are kept but not looked up.
 #[derive(Clone, Debug, Default)]
 pub struct UserDict {
     ari: BTreeMap<String, Vec<String>>,
@@ -54,33 +53,25 @@ impl UserDict {
 
     /// The okuri-nasi words for `key`, a reading in hiragana or an abbrev text, newest first.
     pub fn words(&self, key: &str) -> Vec<String> {
-        let mut words: Vec<String> = Vec::new();
-        for word in self
-            .nasi
-            .get(key)
-            .into_iter()
-            .flatten()
-            .filter_map(|c| read(c))
-        {
-            if !word.is_empty() && !words.contains(&word) {
-                words.push(word);
-            }
-        }
-        words
+        decoded(self.nasi.get(key))
+    }
+
+    /// The okuri-ari words for `key`, the stem in hiragana and the okurigana's consonant as
+    /// ほげr, newest first. Words in a `[る/.../]` block, for one okurigana only, are left out.
+    pub fn okuri_words(&self, key: &str) -> Vec<String> {
+        decoded(self.ari.get(key))
     }
 
     /// Puts `word` first among the okuri-nasi words for `key`. A word already there moves, as
     /// written.
     pub fn register(&mut self, key: &str, word: &str) {
-        let candidates = self.nasi.entry(key.to_string()).or_default();
-        let candidate = match candidates
-            .iter()
-            .position(|c| read(c).as_deref() == Some(word))
-        {
-            Some(at) => candidates.remove(at),
-            None => write(word),
-        };
-        candidates.insert(0, candidate);
+        put_first(self.nasi.entry(key.to_string()).or_default(), word);
+        self.unsaved = true;
+    }
+
+    /// Puts `word` first among the okuri-ari words for `key`, as `register` does.
+    pub fn register_okuri(&mut self, key: &str, word: &str) {
+        put_first(self.ari.entry(key.to_string()).or_default(), word);
         self.unsaved = true;
     }
 
@@ -99,6 +90,35 @@ impl UserDict {
         self.unsaved = false;
         Ok(())
     }
+}
+
+fn decoded(candidates: Option<&Vec<String>>) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in plain(candidates.map_or(&[][..], Vec::as_slice)).filter_map(|(_, c)| read(c)) {
+        if !word.is_empty() && !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    words
+}
+
+fn put_first(candidates: &mut Vec<String>, word: &str) {
+    let at = plain(candidates).find(|(_, c)| read(c).as_deref() == Some(word));
+    let candidate = match at.map(|(at, _)| at) {
+        Some(at) => candidates.remove(at),
+        None => write(word),
+    };
+    candidates.insert(0, candidate);
+}
+
+/// The candidates outside SKK's `[okurigana/.../]` blocks, with their places.
+fn plain(candidates: &[String]) -> impl Iterator<Item = (usize, &String)> {
+    let mut block = false;
+    candidates.iter().enumerate().filter(move |(_, c)| {
+        let inside = block || c.starts_with('[');
+        block = inside && c.as_str() != "]";
+        !inside
+    })
 }
 
 fn push_entries(text: &mut String, table: &BTreeMap<String, Vec<String>>) {
