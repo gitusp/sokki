@@ -5,8 +5,10 @@ use super::{Converter, Files, History};
 use crate::dict::{Source, SystemDict, UserDict, build};
 
 fn connection_text(bin: &[u8]) -> String {
-    bin.chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]).to_string() + "\n")
+    bin.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| i16::from_le_bytes(c).to_string() + "\n")
         .collect()
 }
 

@@ -126,6 +126,7 @@ XDG Base Directory に置きます。macOS でも同じ場所です。
 | `~/.config/sokki/kana-rule.conf` | かなテーブル。macSKK の `kana-rule.conf` と同じ形式で、`<okuri>` と `<shift>` も使える |
 | `~/.local/share/sokki/history.tsv` | 学習履歴。古い形式のファイルは読んで移し、最初の保存のときに `history.tsv.v1.bak` に残す |
 | `~/.local/share/sokki/user-dict` | ユーザー辞書。SKK-JISYO と同じ形式の UTF-8 で、`C-r` で登録した語が入る |
+| `~/.local/share/sokki/history.tsv.lock`、`user-dict.lock` | 保存のあいだのロック。中身は空。IME と `sokki repl` が同時に保存しても、どちらの学習と登録も残る |
 
 `config.toml` の例です。
 

@@ -456,3 +456,16 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
     })
 }
+
+pub(crate) fn lock(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    let lock = path.with_file_name(name);
+    std::fs::create_dir_all(lock.parent().unwrap_or(Path::new(".")))?;
+    let file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(lock)?;
+    file.lock()?;
+    Ok(file)
+}

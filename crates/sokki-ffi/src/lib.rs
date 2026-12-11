@@ -141,7 +141,8 @@ impl SokkiEngine {
     }
 
     /// Writes the learning history to `history.tsv`, and the user dictionary to `user-dict`
-    /// when a registration changed it.
+    /// when a registration or a forgetting changed it. Each file it writes gets this engine's
+    /// changes on top of what is on disk now, so a save keeps what another process saved.
     pub fn save(&self) -> Result<(), EngineError> {
         self.0.converter.save().map_err(|e| EngineError::UserData {
             message: format!("saving: {e}"),
