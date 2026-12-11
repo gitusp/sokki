@@ -666,6 +666,78 @@ fn a_word_registered_with_okurigana_saves_under_the_stem_and_its_consonant() {
     assert!(saved.words("ほげ").is_empty());
 }
 
+fn open(history: &Path) -> Converter {
+    let files = files(history);
+    Converter::new(
+        mini_dict(),
+        History::load(&files.history).unwrap(),
+        UserDict::load(&files.user_dict).unwrap(),
+        Some(files),
+    )
+}
+
+#[test]
+fn a_save_keeps_what_another_converter_on_the_same_files_learned() {
+    let dir = TempDir::new();
+    let path = dir.path().join("history.tsv");
+    let learner = open(&path);
+    let idle = open(&path);
+    choose(&learner, &mut Context::default(), "かんじ", None, "幹事");
+    learner.save().unwrap();
+    idle.save().unwrap();
+    assert_eq!(top(&open(&path), START, "かんじ", None), "幹事");
+}
+
+#[test]
+fn two_converters_on_the_same_files_keep_each_others_learning() {
+    let dir = TempDir::new();
+    let path = dir.path().join("history.tsv");
+    let first = open(&path);
+    let second = open(&path);
+    choose(&first, &mut Context::default(), "かんじ", None, "幹事");
+    choose(&second, &mut Context::default(), "かく", Some(1), "欠く");
+    first.save().unwrap();
+    second.save().unwrap();
+    let loaded = open(&path);
+    assert_eq!(top(&loaded, START, "かんじ", None), "幹事");
+    assert_eq!(top(&loaded, START, "かく", Some(1)), "欠く");
+}
+
+#[test]
+fn a_save_never_brings_back_what_another_converter_forgot() {
+    let dir = TempDir::new();
+    let path = dir.path().join("history.tsv");
+    let learner = open(&path);
+    choose(&learner, &mut Context::default(), "かんじ", None, "幹事");
+    learner.save().unwrap();
+    let forgetter = open(&path);
+    let idle = open(&path);
+    forgetter.forget(&Taught::Kana {
+        reading: "かんじ",
+        okuri: None,
+        surface: "幹事",
+    });
+    forgetter.save().unwrap();
+    idle.save().unwrap();
+    assert_eq!(top(&open(&path), START, "かんじ", None), "感じ");
+}
+
+#[test]
+fn words_two_converters_on_the_same_files_registered_both_load() {
+    let dir = TempDir::new();
+    let path = dir.path().join("history.tsv");
+    let first = open(&path);
+    let second = open(&path);
+    first.register("gh", "GitHub");
+    second.register("ime", "sokki");
+    first.save().unwrap();
+    second.save().unwrap();
+    let loaded = open(&path);
+    let abbrev = |text: &str| loaded.convert_abbrev(text, START).candidates[0].clone();
+    assert_eq!(abbrev("gh").surface, "GitHub");
+    assert_eq!(abbrev("ime").surface, "sokki");
+}
+
 #[test]
 fn the_oldest_learning_goes_first_past_the_cap() {
     let conv = Converter::new(
