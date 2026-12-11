@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::convert::{Candidate, Committed, Context, Request, Segment, Taught};
 use crate::dates;
 use crate::kana::{Fed, Rule, chars};
@@ -5,9 +7,8 @@ use crate::key::{Key, KeyEvent};
 use crate::keymap::{self, Action, CandidateLabels};
 use crate::view::{CandidateList, PreeditSpan, SpanStyle, View};
 
-use super::{Engine, InputMode, Response};
+use super::{Engine, InputMode, Response, Session};
 
-#[derive(Debug)]
 pub(super) enum State {
     Idle {
         romaji: String,
@@ -20,13 +21,10 @@ pub(super) enum State {
     Registering(Box<Registering>),
 }
 
-#[derive(Debug)]
 pub(super) struct Registering {
     outer: Converting,
     word: String,
-    inner: State,
-    mode: InputMode,
-    context: Context,
+    inner: Session,
 }
 
 impl Default for State {
@@ -94,7 +92,7 @@ fn inserted_char(ev: KeyEvent) -> Option<char> {
 }
 
 pub(super) struct Step<'a> {
-    engine: &'a Engine,
+    engine: &'a Arc<Engine>,
     mode: &'a mut InputMode,
     context: &'a mut Context,
     pub(super) out: Response,
@@ -102,7 +100,7 @@ pub(super) struct Step<'a> {
 
 impl<'a> Step<'a> {
     pub(super) fn new(
-        engine: &'a Engine,
+        engine: &'a Arc<Engine>,
         mode: &'a mut InputMode,
         context: &'a mut Context,
     ) -> Self {
@@ -146,11 +144,7 @@ impl<'a> Step<'a> {
     pub(super) fn set_mode(&mut self, state: State, mode: InputMode) -> State {
         match state {
             State::Registering(mut r) => {
-                let inner = std::mem::take(&mut r.inner);
-                let mut step = Step::new(self.engine, &mut r.mode, &mut r.context);
-                let inner = step.set_mode(inner, mode);
-                let commit = step.out.commit;
-                r.inner = inner;
+                let commit = r.inner.set_mode(mode).commit;
                 r.word.push_str(&commit);
                 State::Registering(r)
             }
@@ -407,18 +401,15 @@ impl<'a> Step<'a> {
         State::Registering(Box::new(Registering {
             outer: v,
             word: String::new(),
-            inner: State::default(),
-            mode: *self.mode,
-            context: Context::default(),
+            inner: Session {
+                mode: *self.mode,
+                ..Session::new(Arc::clone(self.engine))
+            },
         }))
     }
 
     fn registering(&mut self, mut r: Box<Registering>, ev: KeyEvent) -> State {
-        let inner = std::mem::take(&mut r.inner);
-        let mut step = Step::new(self.engine, &mut r.mode, &mut r.context);
-        let inner = step.key(inner, ev);
-        let Response { handled, commit } = step.out;
-        r.inner = inner;
+        let Response { handled, commit } = r.inner.handle_key(ev);
         r.word.push_str(&commit);
         if handled {
             return State::Registering(r);
@@ -573,7 +564,7 @@ impl<'a> Step<'a> {
             converter,
             now,
             ..
-        } = self.engine;
+        } = self.engine.as_ref();
         let dates = dates::candidates(&config.date_formats, &config.time_formats, &text, now());
         let mut segment = converter.convert_abbrev(&text, self.context.left());
         segment.candidates.retain(|c| !dates.contains(&c.surface));
@@ -1052,7 +1043,7 @@ impl State {
                 (spans, cursor, None)
             }
             State::Registering(r) => {
-                let inner = r.inner.view(r.mode, labels);
+                let inner = r.inner.view();
                 let prompt = format!("[{}: {}", r.outer.focused_reading(form), r.word);
                 let width = prompt.chars().count() + inner.cursor;
                 let mut focused = vec![input(prompt)];
@@ -1077,7 +1068,7 @@ impl State {
 
     pub(super) fn mode(&self, outer: InputMode) -> InputMode {
         match self {
-            State::Registering(r) => r.inner.mode(r.mode),
+            State::Registering(r) => r.inner.mode(),
             _ => outer,
         }
     }
