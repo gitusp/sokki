@@ -238,7 +238,7 @@ impl Converter {
                 context: req.left.text,
                 unit: true,
             };
-            lookup.apply(&mut fillings, self.dict.unknown_id());
+            lookup.apply(&mut fillings);
             rank::order_unit(&mut fillings, &listed, &registered, registered_tier);
             fillings
         };
@@ -308,7 +308,7 @@ impl Converter {
                         context: &context,
                         unit: false,
                     };
-                    lookup.apply(&mut fillings, self.dict.unknown_id());
+                    lookup.apply(&mut fillings);
                     rank::sort(&mut fillings);
                     if let Some(f) = fillings.first() {
                         context.clone_from(&f.surface);
