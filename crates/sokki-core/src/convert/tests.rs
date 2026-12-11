@@ -1,4 +1,4 @@
-use super::testing::{TempDir, files, mini_converter, mini_dict};
+use super::testing::{TempDir, files, mini_converter, mini_dict, mini_source};
 use super::*;
 use crate::dict::UserDict;
 
@@ -645,6 +645,24 @@ fn save_writes_the_user_dictionary_after_a_registration() {
     let saved = UserDict::load(&user_dict).unwrap();
     assert_eq!(saved.words("てがみ"), ["letter"]);
     assert_eq!(saved.words("gh"), ["GitHub"]);
+}
+
+#[test]
+fn a_dictionary_row_with_a_control_character_is_not_offered() {
+    let mut src = mini_source();
+    src.dictionaries
+        .push("かんじ\t213\t213\t0\t漢\u{1b}[2J字\n".into());
+    let mut bytes = Vec::new();
+    crate::dict::build(&src, &mut bytes).unwrap();
+    let dict = SystemDict::from_bytes(bytes).unwrap();
+    let conv = Converter::new(dict, History::default(), UserDict::default(), None);
+    let segments = conv.convert(&request("かんじ", START));
+    let offered = surfaces(&segments[0]);
+    assert!(
+        !offered.iter().any(|s| s.contains(char::is_control)),
+        "{offered:?}"
+    );
+    assert!(offered.contains(&"漢字"), "{offered:?}");
 }
 
 #[test]

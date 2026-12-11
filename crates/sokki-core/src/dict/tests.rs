@@ -229,6 +229,14 @@ fn lisp_empty_and_repeated_candidates_are_dropped_with_keys_they_leave_empty() {
 }
 
 #[test]
+fn skk_candidates_with_a_control_character_are_dropped() {
+    let mut src = source();
+    src.skk_jisyo = r#"{"okuri_nasi": {"cls": ["\u001b[2J", "消去"]}}"#.into();
+    let dict = SystemDict::from_bytes(compile(&src).0).unwrap();
+    assert_eq!(dict.skk_words("cls"), ["消去"]);
+}
+
+#[test]
 fn skk_lookup_wants_the_whole_key_in_its_case() {
     let dict = mini_dict();
     assert_eq!(dict.skk_words("Windows"), ["ウィンドウズ"]);
@@ -317,6 +325,13 @@ mod user_dict {
         let dir = TempDir::new();
         let (_, dict) = dict_with(&dir, "ぐぐ /ググ/\n");
         assert_eq!(dict.words("ぐぐ"), ["ググ"]);
+    }
+
+    #[test]
+    fn a_word_with_a_control_character_is_not_a_word() {
+        let dir = TempDir::new();
+        let (_, dict) = dict_with(&dir, r#"くりあ /(concat "\033[2J")/消去/"#);
+        assert_eq!(dict.words("くりあ"), ["消去"]);
     }
 
     #[test]
