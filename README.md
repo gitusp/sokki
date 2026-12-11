@@ -67,7 +67,7 @@ abbrev の ▽ には、英字や記号を打ったまま入力します。ロ�
 
 | キー | 動作 |
 | --- | --- |
-| Space | SKK-JISYO.L で変換する (`/import` で「インポート」) |
+| Space | SKK-JISYO.L で変換する (`/import` で「インポート」)。`/today` や `/now` では日付や時刻を先に出す |
 | Enter、`C-j` | 打ったまま確定する |
 | `C-q` | 全角で確定する |
 | BS | 1 文字消す |
@@ -96,7 +96,7 @@ XDG Base Directory に置きます。macOS でも同じ場所です。
 
 | パス | 中身 |
 | --- | --- |
-| `~/.config/sokki/config.toml` | `kana_rule` (かなテーブルのファイル名)、`candidate_labels` (候補窓で候補を選ぶキー)、`convert_triggers` (▽ の変換を始める文字)、`[keymap.<文脈>]` (キーバインド) |
+| `~/.config/sokki/config.toml` | `kana_rule` (かなテーブルのファイル名)、`candidate_labels` (候補窓で候補を選ぶキー)、`convert_triggers` (▽ の変換を始める文字)、`date_formats` と `time_formats` (abbrev で出す日付と時刻の書式)、`[keymap.<文脈>]` (キーバインド) |
 | `~/.config/sokki/kana-rule.conf` | かなテーブル。macSKK の `kana-rule.conf` と同じ形式で、`<okuri>` と `<shift>` も使える |
 | `~/.local/share/sokki/history.tsv` | 学習履歴。古い形式のファイルは読んで移し、最初の保存のときに `history.tsv.v1.bak` に残す |
 
@@ -105,6 +105,7 @@ XDG Base Directory に置きます。macOS でも同じ場所です。
 ```toml
 candidate_labels = "asdfjkl"
 convert_triggers = "、。"
+date_formats = ["%Y-%m-%d", "%-m月%-d日(%a)"]
 
 [keymap.idle]
 ascii_mode = ["C-;"]
@@ -115,6 +116,7 @@ prev_candidate = ["S-space", "up", "C-p"]
 
 - `candidate_labels` は、重複しない印字可能な文字を 1〜9 個並べます。既定は `"123456789"` です。文字の数が候補窓の 1 ページの候補数になります。
 - `convert_triggers` に並べた文字が ▽ の読みの末尾に出ると、Space を押さずに変換します。`"、。"` なら、`Kyouhaiitenkidesune.` で「▼今日はいい天気ですね。」になります。文字は読みに含めず、文節のあとに確定します。キーではなく、かなテーブルが出した文字で決まります。`,` をそのまま出し、`z,` で「、」を出すテーブルなら、`z,` で変換します。既定は `""` で、どの文字でも変換しません。
+- `date_formats` は、abbrev の `/today`、`/yesterday`、`/tomorrow` で候補の先頭に出す日付の書式です。`time_formats` は `/now` で出す時刻の書式です。書式は strftime の形で、`%a` は「月」〜「日」、`%A` は「月曜日」〜「日曜日」、`%p` は「午前」か「午後」になります。既定は `["%Y-%m-%d", "%Y/%m/%d", "%Y年%-m月%-d日(%a)"]` と `["%H:%M", "%-H時%-M分"]` です。`[]` と書くと出しません。日付と時刻は学習しません。
 - `[keymap.<文脈>]` に書いたアクションは、既定のキーを置き換えます。`[]` と書くとキーがなくなります。
 - 既定のキーバインドと、文脈ごとに使えるアクションは [crates/sokki-core/src/keymap.toml](crates/sokki-core/src/keymap.toml) にあります。書き方の詳細は [docs/design.md](docs/design.md) の「キーバインド」にあります。
 
