@@ -157,32 +157,15 @@ enum Plan {
 }
 
 impl Converter {
-    /// The bunsetsu of a format 1 history are learned again here, oldest first, each as a
-    /// commit of its own. With no `files`, `save` writes nothing.
+    /// With no `files`, `save` writes nothing.
     pub fn new(
         dict: SystemDict,
-        mut history: History,
+        history: History,
         user_dict: UserDict,
         files: Option<Files>,
     ) -> Self {
-        let grammar = Grammar::new(&dict);
-        for legacy in history.take_legacy() {
-            let unit = Taught::Kana {
-                reading: &legacy.reading,
-                okuri: None,
-                surface: &legacy.surface,
-            };
-            learn::learn_commit(
-                &mut history,
-                &grammar,
-                &dict,
-                &legacy.prev,
-                &[unit],
-                legacy.stamp,
-            );
-        }
         Converter {
-            grammar,
+            grammar: Grammar::new(&dict),
             dict,
             history: Mutex::new(history),
             user_dict: Mutex::new(user_dict),
