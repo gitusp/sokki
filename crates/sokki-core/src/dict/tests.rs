@@ -1,5 +1,5 @@
 use super::*;
-use crate::convert::testing::{TempDir, mini_dict};
+use crate::convert::testing::{TempDir, mini_dict, mini_source};
 
 const NAMES: [&str; 5] = [
     "BOS/EOS,*,*,*,*,*,*",
@@ -179,6 +179,24 @@ fn other_bytes_are_not_a_dictionary() {
         SystemDict::from_bytes(bytes[..bytes.len() / 2].to_vec()),
         Err(DictError::BadFormat)
     ));
+}
+
+#[test]
+fn verify_finds_a_flipped_byte_in_either_index() {
+    let mut bytes = Vec::new();
+    build(&mini_source(), &mut bytes).unwrap();
+    SystemDict::from_bytes(bytes.clone())
+        .unwrap()
+        .verify()
+        .unwrap();
+    for section in [Section::Index, Section::SkkIndex] {
+        let at = 24 + section as usize * 16;
+        let middle = u64_at(&bytes, at) + u64_at(&bytes, at + 8) / 2;
+        let mut flipped = bytes.clone();
+        flipped[middle as usize] ^= 0x01;
+        let dict = SystemDict::from_bytes(flipped).unwrap();
+        assert!(matches!(dict.verify(), Err(DictError::BadFormat)));
+    }
 }
 
 #[test]
