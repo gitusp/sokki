@@ -272,6 +272,33 @@ mod tests {
         assert_eq!(Config::load(&five).unwrap().candidate_labels.page_size(), 5);
     }
 
+    #[test]
+    fn date_and_time_formats_default_to_iso_slashes_and_japanese() {
+        let written = "date_formats = [\"%Y-%m-%d\", \"%Y/%m/%d\", \"%Y年%-m月%-d日(%a)\"]\n\
+                       time_formats = [\"%H:%M\", \"%-H時%-M分\"]\n";
+        let config = Config::parse(written, "config.toml".into()).unwrap();
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn a_format_that_cannot_render_a_local_date_and_time_is_an_error() {
+        for (key, pattern) in [
+            ("date_formats", "%Y-%m-%d %z"),
+            ("date_formats", "%K"),
+            ("date_formats", "%Y%"),
+            ("time_formats", "%H:%M %Z"),
+            ("time_formats", "%s"),
+        ] {
+            let text = format!("{key} = [\"%Y\", {pattern:?}]\n");
+            match Config::parse(&text, "config.toml".into()) {
+                Err(e @ ConfigError::Toml { .. }) => {
+                    assert!(e.to_string().contains(pattern), "{e}")
+                }
+                other => panic!("{pattern}: expected a TOML error, got {other:?}"),
+            }
+        }
+    }
+
     fn keymap_error(name: &str, config: &str) -> KeymapError {
         let paths = config_dir_with(name, &[("config.toml", config)]);
         match Config::load(&paths) {

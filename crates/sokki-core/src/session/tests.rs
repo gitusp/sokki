@@ -1038,6 +1038,178 @@ mod abbrev {
     }
 }
 
+mod dates {
+    use super::*;
+    use crate::convert::testing::{TempDir, mini_dict};
+    use crate::convert::{Converter, History};
+
+    fn first_of_march() -> DateTime {
+        date(2027, 3, 1).at(9, 5, 0, 0)
+    }
+
+    fn session_at(now: fn() -> DateTime, config: &str) -> Session {
+        let config = Config::parse(config, "config.toml".into()).unwrap();
+        Session::new(Arc::new(Engine {
+            now,
+            ..engine(config, KanaTable::builtin())
+        }))
+    }
+
+    fn window(s: &mut Session, abbrev: &str) -> Vec<String> {
+        type_keys(s, &format!("/{abbrev}<space><space>"));
+        s.view().candidates.expect("the window opens").items
+    }
+
+    #[test]
+    fn today_lists_the_date_in_each_default_format_before_the_jisyo_words() {
+        let mut s = session();
+        type_keys(&mut s, "/today<space>");
+        assert_eq!(preedit(&s), "▼2026-12-31");
+        assert_eq!(
+            window(&mut session(), "today"),
+            [
+                "2026-12-31",
+                "2026/12/31",
+                "2026年12月31日(木)",
+                "トゥデイ",
+                "トゥディ",
+                "トゥデー",
+                "today",
+                "ｔｏｄａｙ"
+            ]
+        );
+    }
+
+    #[test]
+    fn yesterday_and_tomorrow_cross_the_end_of_a_month_and_of_a_year() {
+        assert_eq!(
+            window(&mut session(), "tomorrow"),
+            [
+                "2027-01-01",
+                "2027/01/01",
+                "2027年1月1日(金)",
+                "トゥモロー",
+                "tomorrow",
+                "ｔｏｍｏｒｒｏｗ"
+            ]
+        );
+        assert_eq!(
+            window(&mut session_at(first_of_march, ""), "yesterday"),
+            [
+                "2027-02-28",
+                "2027/02/28",
+                "2027年2月28日(日)",
+                "イエスタデイ",
+                "イエスタディ",
+                "yesterday",
+                "ｙｅｓｔｅｒｄａｙ"
+            ]
+        );
+    }
+
+    #[test]
+    fn now_lists_the_time_in_each_default_format() {
+        assert_eq!(
+            window(&mut session(), "now"),
+            ["15:04", "15時4分", "ナウ", "now", "ｎｏｗ"]
+        );
+        let mut s = session_at(first_of_march, "");
+        assert_eq!(window(&mut s, "now")[..2], ["09:05", "9時5分"]);
+    }
+
+    #[test]
+    fn the_readings_match_in_any_case() {
+        for (text, first) in [("Today", "2026-12-31"), ("NOW", "15:04")] {
+            let mut s = session();
+            type_keys(&mut s, &format!("/{text}<space>"));
+            assert_eq!(focused_text(&s), first);
+        }
+    }
+
+    #[test]
+    fn other_texts_list_no_dates() {
+        assert_eq!(window(&mut session(), "todays"), ["todays", "ｔｏｄａｙｓ"]);
+    }
+
+    #[test]
+    fn the_config_sets_the_formats() {
+        let config = "date_formats = [\"%-m/%-d %A\", \"%%a%a\"]\n\
+                      time_formats = [\"%p%-I時%M分\", \"%H:%M (100%%)\"]\n";
+        let mut s = session_with_config(config);
+        assert_eq!(window(&mut s, "yesterday")[..2], ["12/30 水曜日", "%a水"]);
+        let mut s = session_with_config(config);
+        assert_eq!(window(&mut s, "now")[..2], ["午後3時04分", "15:04 (100%)"]);
+        let mut s = session_at(first_of_march, config);
+        assert_eq!(window(&mut s, "now")[0], "午前9時05分");
+    }
+
+    #[test]
+    fn an_empty_list_turns_its_readings_off() {
+        let no_dates = "date_formats = []\n";
+        assert_eq!(
+            window(&mut session_with_config(no_dates), "today"),
+            ["トゥデイ", "トゥディ", "トゥデー", "today", "ｔｏｄａｙ"]
+        );
+        assert_eq!(
+            window(&mut session_with_config(no_dates), "now")[0],
+            "15:04"
+        );
+        let no_times = "time_formats = []\n";
+        assert_eq!(
+            window(&mut session_with_config(no_times), "now"),
+            ["ナウ", "now", "ｎｏｗ"]
+        );
+        assert_eq!(
+            window(&mut session_with_config(no_times), "today")[0],
+            "2026-12-31"
+        );
+    }
+
+    #[test]
+    fn a_date_that_spells_a_candidate_takes_its_place() {
+        let mut s = session_with_config("date_formats = [\"today\"]\n");
+        assert_eq!(
+            window(&mut s, "today"),
+            ["today", "トゥデイ", "トゥディ", "トゥデー", "ｔｏｄａｙ"]
+        );
+    }
+
+    #[test]
+    fn a_committed_date_is_not_learned_and_the_dates_stay_first() {
+        let dir = TempDir::new();
+        let path = dir.path().join("history.tsv");
+        let mut s = Session::new(Arc::new(Engine {
+            converter: Converter::new(mini_dict(), History::default(), Some(path.clone())),
+            ..engine(Config::default(), KanaTable::builtin())
+        }));
+        let saved = |s: &Session| {
+            s.engine.converter.save_history().unwrap();
+            std::fs::read_to_string(&path).unwrap()
+        };
+        let nothing = saved(&s);
+        let fresh = window(&mut s, "today");
+        assert_eq!(type_keys(&mut s, "3"), "2026年12月31日(木)");
+        assert_eq!(type_keys(&mut s, "/today<space><enter>"), "2026-12-31");
+        assert_eq!(saved(&s), nothing);
+        assert_eq!(window(&mut s, "today"), fresh);
+        assert_eq!(type_keys(&mut s, "7"), "today");
+        assert_ne!(saved(&s), nothing);
+        assert_eq!(
+            window(&mut s, "today"),
+            [
+                "2026-12-31",
+                "2026/12/31",
+                "2026年12月31日(木)",
+                "today",
+                "トゥデイ",
+                "トゥディ",
+                "トゥデー",
+                "ｔｏｄａｙ"
+            ]
+        );
+    }
+}
+
 mod keymap {
     use super::*;
 
@@ -1128,6 +1300,7 @@ mod context {
             ("Wo<enter>", "絵を"),
             ("/abc<enter>", "abc"),
             ("/abc<C-q>", "ａｂｃ"),
+            ("/today<space><enter>", "2026-12-31"),
             ("La", "ａ"),
             ("L<space>", "\u{3000}"),
         ];
