@@ -128,9 +128,9 @@ fn push_entries(text: &mut String, table: &BTreeMap<String, Vec<String>>) {
 }
 
 /// `word` as an SKK-JISYO candidate. A word that the line format would misread, with a `/` or
-/// a `;` or a leading `(`, goes in a `(concat "...")`.
+/// a `;`, or a leading `(` or `[`, goes in a `(concat "...")`.
 fn write(word: &str) -> String {
-    if !word.contains(['/', ';']) && !word.starts_with('(') {
+    if !word.contains(['/', ';']) && !word.starts_with(['(', '[']) {
         return word.to_string();
     }
     let mut out = String::from("(concat \"");

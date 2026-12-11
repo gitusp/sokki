@@ -379,6 +379,22 @@ mod user_dict {
     }
 
     #[test]
+    fn a_word_that_opens_like_an_okurigana_block_stays_a_word() {
+        let dir = TempDir::new();
+        let path = dir.path().join("user-dict");
+        let mut dict = UserDict::load(&path).unwrap();
+        dict.register("wip", "作業中");
+        dict.register("wip", "[WIP]");
+        dict.register("wip", "[WIP]");
+        assert_eq!(dict.words("wip"), ["[WIP]", "作業中"]);
+        dict.save(&path).unwrap();
+        assert_eq!(
+            UserDict::load(&path).unwrap().words("wip"),
+            ["[WIP]", "作業中"]
+        );
+    }
+
+    #[test]
     fn a_save_leaves_the_file_alone_until_a_registration() {
         let dir = TempDir::new();
         let (path, mut dict) = dict_with(&dir, WRITTEN);
