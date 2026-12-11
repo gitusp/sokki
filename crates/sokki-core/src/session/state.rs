@@ -354,6 +354,7 @@ impl<'a> Step<'a> {
             Some(Action::ToHiragana) => v.select_form(Form::Hiragana),
             Some(Action::ToKatakana) => v.select_form(Form::Katakana),
             Some(Action::ToHankaku) => v.select_form(Form::Hankaku),
+            Some(Action::ToggleKana) => v.toggle_kana(),
             Some(Action::Commit) => {
                 self.commit_conversion(&v);
                 return State::Idle {
@@ -786,6 +787,16 @@ impl Converting {
             }
         };
         self.window = false;
+    }
+
+    fn toggle_kana(&mut self) {
+        let seg = &self.segments[self.focus];
+        let form = if seg.candidate().surface == seg.segment.katakana.surface {
+            Form::Hiragana
+        } else {
+            Form::Katakana
+        };
+        self.select_form(form);
     }
 
     fn into_composing(self) -> State {

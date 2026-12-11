@@ -640,6 +640,31 @@ mod converting {
     }
 
     #[test]
+    fn q_toggles_the_focused_segment_between_katakana_and_hiragana() {
+        let mut s = session();
+        type_keys(&mut s, "Kanji<space>");
+        for kana in ["カンジ", "かんじ", "カンジ"] {
+            assert_eq!(press(&mut s, "q"), handled(""));
+            assert_eq!(focused_text(&s), kana);
+        }
+
+        let mut s = session();
+        type_keys(&mut s, "qKanji<space>q");
+        assert_eq!(focused_text(&s), "カンジ");
+    }
+
+    #[test]
+    fn q_changes_only_the_focused_segment() {
+        let mut s = session();
+        type_keys(&mut s, "Watashinonamae<space>");
+        let first = s.view().preedit[1].text.clone();
+        type_keys(&mut s, "<right>q");
+        assert_eq!(s.view().preedit[1].text, first);
+        assert_eq!(focused_text(&s), "ナマエ");
+        assert_eq!(type_keys(&mut s, "<enter>"), format!("{first}ナマエ"));
+    }
+
+    #[test]
     fn a_kana_form_committed_with_a_function_key_comes_first_next_time() {
         let cases = [
             ("Kanji<space>", "<f6>", "かんじ"),
@@ -1006,8 +1031,8 @@ mod abbrev {
     }
 
     #[test]
-    fn function_keys_pick_the_text_as_typed() {
-        for key in ["<f6>", "<f7>", "<f8>"] {
+    fn kana_form_keys_pick_the_text_as_typed() {
+        for key in ["<f6>", "<f7>", "<f8>", "q", "qq"] {
             let mut s = session();
             type_keys(&mut s, &format!("/import<space>{key}"));
             assert_eq!(focused_text(&s), "import", "after {key}");
