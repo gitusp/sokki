@@ -80,8 +80,6 @@ pub(crate) struct Lattice<'a> {
 }
 
 impl<'a> Lattice<'a> {
-    /// A node starts at every position from `frame.from` up to `frame.len`, so every node
-    /// reaches the end. Not every node is reached from the start.
     pub fn new(
         dict: &'a SystemDict,
         grammar: &'a Grammar,
@@ -94,6 +92,7 @@ impl<'a> Lattice<'a> {
             starts[node.start].push(k);
             ends[node.end].push(k);
         }
+        debug_assert!(starts[frame.from..frame.len].iter().all(|s| !s.is_empty()));
         let m = nodes.len();
         let mut lattice = Lattice {
             dict,
