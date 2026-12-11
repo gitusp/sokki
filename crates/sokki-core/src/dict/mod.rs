@@ -313,8 +313,8 @@ impl SystemDict {
         })
     }
 
-    /// Checks the checksums of the two indexes. Opening reads neither, so a corrupt index opens
-    /// and only lookups go wrong.
+    /// Checks the checksums of the two indexes. Opening does not check them, so a corrupt index
+    /// opens and only lookups go wrong.
     pub fn verify(&self) -> Result<(), DictError> {
         self.index.verify().map_err(|_| DictError::BadFormat)?;
         self.skk_index.verify().map_err(|_| DictError::BadFormat)

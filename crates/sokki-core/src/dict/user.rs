@@ -178,9 +178,6 @@ fn write(word: &str) -> String {
     out
 }
 
-/// The word an SKK-JISYO candidate stands for: without its `;annotation`, and with a
-/// `(concat "...")` evaluated. None for any other Lisp, which sokki does not run, and for a
-/// word with a control character.
 fn read(candidate: &str) -> Option<String> {
     let text = candidate
         .split_once(';')
