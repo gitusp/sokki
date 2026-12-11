@@ -1,43 +1,62 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::Candidate;
-use crate::dict::PosId;
-
 const CAP: usize = 20_000;
 const EVICT_DOWN_TO_PERCENT: usize = 90;
-const HEADER: &str = "# sokki history 1";
+const HEADER: &str = "# sokki history 2";
 
-/// The learning history: which surface the user chose for a reading, and after which bunsetsu.
+/// What the user committed, kept as an SKK personal dictionary keeps it. Okuri-nasi entries go
+/// under the reading. Okuri-ari entries go under the stem's reading and the consonant of the
+/// first okurigana kana. The store also keeps the bunsetsu ends of each reading the user
+/// resegmented.
 #[derive(Clone, Debug)]
 pub struct History {
-    unigrams: HashMap<String, Vec<Unigram>>,
-    bigrams: HashMap<String, Vec<Bigram>>,
-    unigram_count: usize,
-    bigram_count: usize,
-    max_reading_chars: usize,
+    nasi: HashMap<String, Vec<Learned>>,
+    ari: HashMap<String, Vec<Learned>>,
+    resegs: HashMap<String, Reseg>,
+    count: usize,
     last_stamp: u64,
     cap: usize,
+    /// The bunsetsu a format 1 file holds, oldest first, for the converter to learn again.
+    legacy: Vec<Legacy>,
+    /// Read from a format 1 file, which the first save keeps as a backup.
+    from_v1: bool,
 }
 
+/// A bunsetsu that a format 1 file holds: a reading, the surface chosen for it, and the
+/// bunsetsu before it, which is empty when the file kept none.
 #[derive(Clone, Debug)]
-pub(crate) struct Unigram {
+pub(crate) struct Legacy {
+    pub prev: String,
+    pub reading: String,
     pub surface: String,
-    pub lid: PosId,
-    pub rid: PosId,
-    pub cost: i32,
-    pub count: u32,
-    pub last_used: u64,
+    pub stamp: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Learned {
+    pub word: String,
+    /// The surface of the bunsetsu it was committed after. Empty at the start of text.
+    pub prev: String,
+    pub okuri: Option<Okuri>,
+    pub stamp: u64,
+}
+
+/// What an okuri-ari entry was typed with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Okuri {
+    /// The first okurigana kana, as く of 書く.
+    pub kana: char,
+    /// The headword it was typed with. 書いた is kept under かk too, with the headword かi.
+    pub head: String,
 }
 
 #[derive(Clone, Debug)]
-struct Bigram {
-    prev: String,
-    surface: String,
-    count: u32,
-    last_used: u64,
+struct Reseg {
+    ends: Vec<usize>,
+    stamp: u64,
 }
 
 impl Default for History {
@@ -49,18 +68,20 @@ impl Default for History {
 impl History {
     pub(crate) fn with_cap(cap: usize) -> Self {
         History {
-            unigrams: HashMap::new(),
-            bigrams: HashMap::new(),
-            unigram_count: 0,
-            bigram_count: 0,
-            max_reading_chars: 0,
+            nasi: HashMap::new(),
+            ari: HashMap::new(),
+            resegs: HashMap::new(),
+            count: 0,
             last_stamp: 0,
             cap,
+            legacy: Vec::new(),
+            from_v1: false,
         }
     }
 
     /// Reads `history.tsv`. A missing file is an empty history. Lines that do not parse are
-    /// skipped, so a damaged file loses those entries rather than all learning.
+    /// skipped, so a damaged file loses those entries rather than all learning. A format 1
+    /// file's bunsetsu are kept for `take_legacy`.
     pub fn load(path: &Path) -> std::io::Result<Self> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
@@ -68,171 +89,112 @@ impl History {
             Err(e) => return Err(e),
         };
         let mut history = History::default();
+        let mut unigrams: Vec<Legacy> = Vec::new();
+        let mut bigrams: Vec<Legacy> = Vec::new();
         for line in text.lines().filter(|l| !l.starts_with('#')) {
             let fields: Vec<String> = line.split('\t').map(unescape).collect();
-            let num = |i: usize| fields.get(i).and_then(|f| f.parse::<u64>().ok());
-            match (fields.first().map(String::as_str), fields.len()) {
-                (Some("u"), 8) => {
-                    let (Some(lid), Some(rid), Some(cost), Some(count), Some(last_used)) = (
-                        num(3).and_then(|n| PosId::try_from(n).ok()),
-                        num(4).and_then(|n| PosId::try_from(n).ok()),
-                        fields[5].parse::<i32>().ok(),
-                        num(6).and_then(|n| u32::try_from(n).ok()),
-                        num(7),
-                    ) else {
-                        continue;
-                    };
-                    history.insert_unigram(
-                        &fields[1],
-                        Unigram {
-                            surface: fields[2].clone(),
-                            lid,
-                            rid,
-                            cost,
-                            count,
-                            last_used,
-                        },
-                    );
+            let stamp = fields.last().and_then(|f| f.parse::<u64>().ok());
+            match (fields.first().map(String::as_str), fields.len(), stamp) {
+                (Some("u"), 8, Some(stamp)) => unigrams.push(Legacy {
+                    prev: String::new(),
+                    reading: fields[1].clone(),
+                    surface: fields[2].clone(),
+                    stamp,
+                }),
+                (Some("b"), 6, Some(stamp)) => bigrams.push(Legacy {
+                    prev: fields[1].clone(),
+                    reading: fields[2].clone(),
+                    surface: fields[3].clone(),
+                    stamp,
+                }),
+                (Some("n"), 5, Some(stamp)) => {
+                    history.put_nasi(&fields[1], &fields[2], &fields[3], stamp);
                 }
-                (Some("b"), 6) => {
-                    let (Some(count), Some(last_used)) =
-                        (num(4).and_then(|n| u32::try_from(n).ok()), num(5))
-                    else {
+                (Some("a"), 7, Some(stamp)) => {
+                    let mut kana = fields[4].chars();
+                    let (Some(first), None) = (kana.next(), kana.next()) else {
                         continue;
                     };
-                    history.insert_bigram(
-                        &fields[2],
-                        Bigram {
-                            prev: fields[1].clone(),
-                            surface: fields[3].clone(),
-                            count,
-                            last_used,
-                        },
-                    );
+                    let okuri = Okuri {
+                        kana: first,
+                        head: fields[5].clone(),
+                    };
+                    history.put_ari(&fields[1], &fields[2], &fields[3], okuri, stamp);
+                }
+                (Some("r"), 4, Some(stamp)) => {
+                    if let Some(ends) = parse_ends(&fields[1], &fields[2]) {
+                        history.set_reseg(&fields[1], Some(ends), stamp);
+                    }
                 }
                 _ => {}
             }
         }
-        history.evict();
+        history.from_v1 = !unigrams.is_empty() || !bigrams.is_empty();
+        // Format 1 kept the last use of a surface twice: once for the reading, and once more
+        // with the bunsetsu before it, at the same time.
+        let paired: HashSet<(u64, &str, &str)> = bigrams
+            .iter()
+            .map(|b| (b.stamp, b.reading.as_str(), b.surface.as_str()))
+            .collect();
+        unigrams.retain(|u| !paired.contains(&(u.stamp, u.reading.as_str(), u.surface.as_str())));
+        let mut legacy = bigrams;
+        legacy.append(&mut unigrams);
+        legacy.sort_by_key(|l| l.stamp);
+        history.legacy = legacy;
         Ok(history)
     }
 
-    /// Writes atomically: a temporary file in the same directory, then a rename.
+    /// The bunsetsu a format 1 file holds, oldest first. They come out once.
+    pub(crate) fn take_legacy(&mut self) -> Vec<Legacy> {
+        std::mem::take(&mut self.legacy)
+    }
+
+    /// Writes atomically: a temporary file in the same directory, then a rename. A history read
+    /// from a format 1 file first copies that file to `history.tsv.v1.bak`, unless a backup
+    /// is already there.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if self.from_v1 {
+            let mut name = path.file_name().unwrap_or_default().to_os_string();
+            name.push(".v1.bak");
+            let backup = path.with_file_name(name);
+            if !backup.exists() && path.exists() {
+                std::fs::copy(path, &backup)?;
+            }
+        }
+        let mut lines: Vec<(u64, String)> = Vec::with_capacity(self.count);
+        for (key, entries) in &self.nasi {
+            for e in entries {
+                let fields = ["n", key, &e.word, &e.prev, &e.stamp.to_string()];
+                lines.push((e.stamp, join(&fields)));
+            }
+        }
+        for (key, entries) in &self.ari {
+            for e in entries {
+                let Some(okuri) = &e.okuri else { continue };
+                let kana = okuri.kana.to_string();
+                let stamp = e.stamp.to_string();
+                let fields = ["a", key, &e.word, &e.prev, &kana, &okuri.head, &stamp];
+                lines.push((e.stamp, join(&fields)));
+            }
+        }
+        for (reading, reseg) in &self.resegs {
+            let ends: Vec<String> = reseg.ends.iter().map(usize::to_string).collect();
+            let fields = ["r", reading, &ends.join(","), &reseg.stamp.to_string()];
+            lines.push((reseg.stamp, join(&fields)));
+        }
+        lines.sort_unstable();
         let mut text = String::from(HEADER);
         text.push('\n');
-        let mut unigrams: Vec<_> = self
-            .unigrams
-            .iter()
-            .flat_map(|(r, us)| us.iter().map(move |u| (r, u)))
-            .collect();
-        unigrams.sort_by_key(|(_, u)| u.last_used);
-        for (reading, u) in unigrams {
-            let fields = [
-                "u",
-                &escape(reading),
-                &escape(&u.surface),
-                &u.lid.to_string(),
-                &u.rid.to_string(),
-                &u.cost.to_string(),
-                &u.count.to_string(),
-                &u.last_used.to_string(),
-            ];
-            text.push_str(&fields.join("\t"));
-            text.push('\n');
-        }
-        let mut bigrams: Vec<_> = self
-            .bigrams
-            .iter()
-            .flat_map(|(r, bs)| bs.iter().map(move |b| (r, b)))
-            .collect();
-        bigrams.sort_by_key(|(_, b)| b.last_used);
-        for (reading, b) in bigrams {
-            let fields = [
-                "b",
-                &escape(&b.prev),
-                &escape(reading),
-                &escape(&b.surface),
-                &b.count.to_string(),
-                &b.last_used.to_string(),
-            ];
-            text.push_str(&fields.join("\t"));
+        for (_, line) in lines {
+            text.push_str(&line);
             text.push('\n');
         }
         write_atomic(path, text.as_bytes())
     }
 
-    pub(crate) fn record(&mut self, prev: &str, reading: &str, chosen: &Candidate) {
-        let stamp = self.strictly_increasing_stamp();
-        let found = self
-            .unigrams
-            .get_mut(reading)
-            .and_then(|us| us.iter_mut().find(|u| u.surface == chosen.surface));
-        match found {
-            Some(u) => {
-                u.count += 1;
-                u.last_used = stamp;
-            }
-            None => self.insert_unigram(
-                reading,
-                Unigram {
-                    surface: chosen.surface.clone(),
-                    lid: chosen.lid,
-                    rid: chosen.rid,
-                    cost: chosen.cost,
-                    count: 1,
-                    last_used: stamp,
-                },
-            ),
-        }
-        if !prev.is_empty() {
-            let found = self.bigrams.get_mut(reading).and_then(|bs| {
-                bs.iter_mut()
-                    .find(|b| b.prev == prev && b.surface == chosen.surface)
-            });
-            match found {
-                Some(b) => {
-                    b.count += 1;
-                    b.last_used = stamp;
-                }
-                None => self.insert_bigram(
-                    reading,
-                    Bigram {
-                        prev: prev.to_string(),
-                        surface: chosen.surface.clone(),
-                        count: 1,
-                        last_used: stamp,
-                    },
-                ),
-            }
-        }
-        self.evict();
-    }
-
-    pub(crate) fn unigrams(&self, reading: &str) -> &[Unigram] {
-        self.unigrams.get(reading).map_or(&[], Vec::as_slice)
-    }
-
-    pub(crate) fn unigram_used(&self, reading: &str, surface: &str) -> Option<u64> {
-        self.unigrams(reading)
-            .iter()
-            .find(|u| u.surface == surface)
-            .map(|u| u.last_used)
-    }
-
-    pub(crate) fn bigram_used(&self, prev: &str, reading: &str, surface: &str) -> Option<u64> {
-        self.bigrams
-            .get(reading)?
-            .iter()
-            .find(|b| b.prev == prev && b.surface == surface)
-            .map(|b| b.last_used)
-    }
-
-    pub(crate) fn max_reading_chars(&self) -> usize {
-        self.max_reading_chars
-    }
-
-    fn strictly_increasing_stamp(&mut self) -> u64 {
+    /// A stamp later than every stamp the history holds: the time in milliseconds, or one
+    /// more than the last stamp when the clock is behind.
+    pub(crate) fn next_stamp(&mut self) -> u64 {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
@@ -240,49 +202,130 @@ impl History {
         self.last_stamp
     }
 
-    fn insert_unigram(&mut self, reading: &str, u: Unigram) {
-        self.last_stamp = self.last_stamp.max(u.last_used);
-        self.max_reading_chars = self.max_reading_chars.max(reading.chars().count());
-        self.unigrams
-            .entry(reading.to_string())
-            .or_default()
-            .push(u);
-        self.unigram_count += 1;
+    pub(crate) fn is_empty(&self) -> bool {
+        self.nasi.is_empty() && self.ari.is_empty()
     }
 
-    fn insert_bigram(&mut self, reading: &str, b: Bigram) {
-        self.last_stamp = self.last_stamp.max(b.last_used);
-        self.bigrams.entry(reading.to_string()).or_default().push(b);
-        self.bigram_count += 1;
+    pub(crate) fn has_okuri_ari(&self) -> bool {
+        !self.ari.is_empty()
+    }
+
+    pub(crate) fn nasi(&self, key: &str) -> &[Learned] {
+        self.nasi.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn ari(&self, key: &str) -> &[Learned] {
+        self.ari.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn reseg(&self, reading: &str) -> Option<&[usize]> {
+        self.resegs.get(reading).map(|r| r.ends.as_slice())
+    }
+
+    pub(crate) fn put_nasi(&mut self, key: &str, word: &str, prev: &str, stamp: u64) {
+        let learned = Learned {
+            word: word.to_string(),
+            prev: prev.to_string(),
+            okuri: None,
+            stamp,
+        };
+        self.put(Table::Nasi, key, learned);
+    }
+
+    pub(crate) fn put_ari(&mut self, key: &str, word: &str, prev: &str, okuri: Okuri, stamp: u64) {
+        let learned = Learned {
+            word: word.to_string(),
+            prev: prev.to_string(),
+            okuri: Some(okuri),
+            stamp,
+        };
+        self.put(Table::Ari, key, learned);
+    }
+
+    /// Keeps `learned` under `key` as the newest entry of its kind: one entry per word,
+    /// bunsetsu before, and okurigana typed.
+    fn put(&mut self, table: Table, key: &str, learned: Learned) {
+        self.last_stamp = self.last_stamp.max(learned.stamp);
+        let map = match table {
+            Table::Nasi => &mut self.nasi,
+            Table::Ari => &mut self.ari,
+        };
+        let entries = map.entry(key.to_string()).or_default();
+        let before = entries.len();
+        entries.retain(|e| {
+            !(e.word == learned.word && e.prev == learned.prev && e.okuri == learned.okuri)
+        });
+        self.count -= before - entries.len();
+        entries.push(learned);
+        self.count += 1;
+        self.evict();
+    }
+
+    /// Keeps `ends` as the bunsetsu ends of `reading`, or forgets them with `None`.
+    pub(crate) fn set_reseg(&mut self, reading: &str, ends: Option<Vec<usize>>, stamp: u64) {
+        self.last_stamp = self.last_stamp.max(stamp);
+        let old = match ends {
+            Some(ends) => self
+                .resegs
+                .insert(reading.to_string(), Reseg { ends, stamp }),
+            None => self.resegs.remove(reading),
+        };
+        self.count = self.count + usize::from(self.resegs.contains_key(reading))
+            - usize::from(old.is_some());
+        self.evict();
     }
 
     fn evict(&mut self) {
-        self.unigram_count = evict_oldest(&mut self.unigrams, self.unigram_count, self.cap, |u| {
-            u.last_used
-        });
-        self.bigram_count = evict_oldest(&mut self.bigrams, self.bigram_count, self.cap, |b| {
-            b.last_used
-        });
+        if self.count <= self.cap {
+            return;
+        }
+        let mut stamps: Vec<u64> = self
+            .nasi
+            .values()
+            .chain(self.ari.values())
+            .flatten()
+            .map(|e| e.stamp)
+            .chain(self.resegs.values().map(|r| r.stamp))
+            .collect();
+        let drop = self.count - self.cap * EVICT_DOWN_TO_PERCENT / 100;
+        let newest_dropped = *stamps.select_nth_unstable(drop - 1).1;
+        for map in [&mut self.nasi, &mut self.ari] {
+            map.retain(|_, entries| {
+                entries.retain(|e| e.stamp > newest_dropped);
+                !entries.is_empty()
+            });
+        }
+        self.resegs.retain(|_, r| r.stamp > newest_dropped);
+        self.count = self
+            .nasi
+            .values()
+            .chain(self.ari.values())
+            .map(Vec::len)
+            .sum::<usize>()
+            + self.resegs.len();
     }
 }
 
-fn evict_oldest<T>(
-    map: &mut HashMap<String, Vec<T>>,
-    count: usize,
-    cap: usize,
-    last_used: impl Fn(&T) -> u64,
-) -> usize {
-    if count <= cap {
-        return count;
-    }
-    let mut times: Vec<u64> = map.values().flatten().map(&last_used).collect();
-    let drop = count - cap * EVICT_DOWN_TO_PERCENT / 100;
-    let newest_dropped = *times.select_nth_unstable(drop - 1).1;
-    map.retain(|_, items| {
-        items.retain(|t| last_used(t) > newest_dropped);
-        !items.is_empty()
-    });
-    map.values().map(Vec::len).sum()
+#[derive(Clone, Copy)]
+enum Table {
+    Nasi,
+    Ari,
+}
+
+/// Bunsetsu ends of `reading` as `history.tsv` writes them: char offsets, ascending, comma
+/// separated, the last at the end of the reading.
+fn parse_ends(reading: &str, text: &str) -> Option<Vec<usize>> {
+    let ends: Vec<usize> = text
+        .split(',')
+        .map(|n| n.parse().ok())
+        .collect::<Option<_>>()?;
+    let ascending = ends.first().is_some_and(|&e| e > 0) && ends.is_sorted_by(|a, b| a < b);
+    (ascending && ends.last() == Some(&reading.chars().count())).then_some(ends)
+}
+
+fn join(fields: &[&str]) -> String {
+    let escaped: Vec<String> = fields.iter().map(|f| escape(f)).collect();
+    escaped.join("\t")
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

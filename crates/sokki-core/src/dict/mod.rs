@@ -417,6 +417,11 @@ impl SystemDict {
         std::str::from_utf8(&self.data()[range]).unwrap_or_default()
     }
 
+    /// The number of POS ids. Ids run from 0, BOS/EOS, to one less than this.
+    pub fn pos_count(&self) -> usize {
+        self.pos_count
+    }
+
     /// The POS id given to characters no entry covers: Mozc's generic noun.
     pub fn unknown_id(&self) -> PosId {
         self.unknown_id

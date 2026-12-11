@@ -60,10 +60,12 @@ final class EngineTests: XCTestCase {
 
     func testTheCommittedTextReachesTheNextConversionUntilReset() throws {
         let session = SokkiSession(engine: try realEngine())
-        func convertUri() -> String {
+        func convertKatei() -> String {
             let events = [
-                keyDown(kVK_ANSI_U, "U", [.shift]),
-                keyDown(kVK_ANSI_R, "r"),
+                keyDown(kVK_ANSI_K, "K", [.shift]),
+                keyDown(kVK_ANSI_A, "a"),
+                keyDown(kVK_ANSI_T, "t"),
+                keyDown(kVK_ANSI_E, "e"),
                 keyDown(kVK_ANSI_I, "i"),
                 keyDown(kVK_Space, " "),
             ]
@@ -76,19 +78,19 @@ final class EngineTests: XCTestCase {
             }
             return top
         }
-        let picture = [
-            keyDown(kVK_ANSI_E, "E", [.shift]),
-            keyDown(kVK_Space, " "),
-            keyDown(kVK_Return, "\r"),
-            keyDown(kVK_ANSI_W, "w"),
+        let kono = [
+            keyDown(kVK_ANSI_K, "K", [.shift]),
             keyDown(kVK_ANSI_O, "o"),
+            keyDown(kVK_ANSI_N, "n"),
+            keyDown(kVK_ANSI_O, "o"),
+            keyDown(kVK_Return, "\r"),
         ]
-        for event in picture {
+        for event in kono {
             _ = press(session, event)
         }
-        XCTAssertEqual(convertUri(), "売り")
+        XCTAssertEqual(convertKatei(), "過程")
         session.resetContext()
-        XCTAssertEqual(convertUri(), "瓜")
+        XCTAssertEqual(convertKatei(), "家庭")
     }
 }
 

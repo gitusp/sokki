@@ -62,8 +62,8 @@ fn char_key(text: &str) -> KeyEvent {
 fn the_committed_text_reaches_the_next_conversion_until_reset() {
     let dirs = Dirs::new("context", true);
     let session = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
-    let convert_uri = || {
-        for c in ["U", "r", "i"] {
+    let convert_oki = || {
+        for c in ["O", "k", "i"] {
             session.handle_key(char_key(c));
         }
         session.handle_key(key(Key::Space));
@@ -72,15 +72,14 @@ fn the_committed_text_reaches_the_next_conversion_until_reset() {
         session.handle_key(key(Key::Escape));
         top
     };
-    session.handle_key(char_key("E"));
-    session.handle_key(key(Key::Space));
-    session.handle_key(key(Key::Enter));
-    for c in ["w", "o"] {
+    for c in ["K", "o", "n", "o"] {
         session.handle_key(char_key(c));
     }
-    assert_eq!(convert_uri(), "売り");
+    session.handle_key(key(Key::Space));
+    session.handle_key(key(Key::Enter));
+    assert_eq!(convert_oki(), "沖");
     session.reset_context();
-    assert_eq!(convert_uri(), "瓜");
+    assert_eq!(convert_oki(), "起き");
 }
 
 #[test]
@@ -179,5 +178,5 @@ fn save_history_writes_the_file() {
     session.handle_key(key(Key::Enter));
     engine.save_history().unwrap();
     let saved = std::fs::read_to_string(dirs.0.join("data/history.tsv")).unwrap();
-    assert!(saved.contains("書く"));
+    assert!(saved.contains("\t書\t"), "{saved}");
 }
