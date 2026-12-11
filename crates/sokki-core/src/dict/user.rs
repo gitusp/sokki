@@ -17,17 +17,11 @@ pub struct UserDict {
 }
 
 #[derive(Clone, Debug)]
-enum Change {
-    Register {
-        okuri_ari: bool,
-        key: String,
-        word: String,
-    },
-    Remove {
-        okuri_ari: bool,
-        key: String,
-        word: String,
-    },
+struct Change {
+    remove: bool,
+    okuri_ari: bool,
+    key: String,
+    word: String,
 }
 
 impl UserDict {
@@ -80,40 +74,24 @@ impl UserDict {
     /// Puts `word` first among the okuri-nasi words for `key`. A word already there moves, as
     /// written.
     pub fn register(&mut self, key: &str, word: &str) {
-        self.record(Change::Register {
-            okuri_ari: false,
-            key: key.to_string(),
-            word: word.to_string(),
-        });
+        self.record(false, false, key, word);
     }
 
     /// Puts `word` first among the okuri-ari words for `key`, as `register` does.
     pub fn register_okuri(&mut self, key: &str, word: &str) {
-        self.record(Change::Register {
-            okuri_ari: true,
-            key: key.to_string(),
-            word: word.to_string(),
-        });
+        self.record(false, true, key, word);
     }
 
     /// Removes every candidate for `key` that reads as `word`, among the okuri-nasi words, and
     /// `key` when no candidate is left.
     pub fn remove(&mut self, key: &str, word: &str) {
-        self.record(Change::Remove {
-            okuri_ari: false,
-            key: key.to_string(),
-            word: word.to_string(),
-        });
+        self.record(true, false, key, word);
     }
 
     /// Removes `word` among the okuri-ari words for `key`, as `remove` does. A `[る/.../]` block
     /// stays.
     pub fn remove_okuri(&mut self, key: &str, word: &str) {
-        self.record(Change::Remove {
-            okuri_ari: true,
-            key: key.to_string(),
-            word: word.to_string(),
-        });
+        self.record(true, true, key, word);
     }
 
     /// Writes `user-dict` as it is on disk now, sorted by reading, with the registrations and
@@ -141,36 +119,29 @@ impl UserDict {
         Ok(())
     }
 
-    fn record(&mut self, change: Change) {
+    fn record(&mut self, remove: bool, okuri_ari: bool, key: &str, word: &str) {
+        let change = Change {
+            remove,
+            okuri_ari,
+            key: key.to_string(),
+            word: word.to_string(),
+        };
         if self.apply(&change) {
             self.changes.push(change);
         }
     }
 
     fn apply(&mut self, change: &Change) -> bool {
-        match change {
-            Change::Register {
-                okuri_ari,
-                key,
-                word,
-            } => {
-                put_first(self.table(*okuri_ari).entry(key.clone()).or_default(), word);
-                true
-            }
-            Change::Remove {
-                okuri_ari,
-                key,
-                word,
-            } => remove(self.table(*okuri_ari), key, word),
-        }
-    }
-
-    fn table(&mut self, okuri_ari: bool) -> &mut BTreeMap<String, Vec<String>> {
-        if okuri_ari {
+        let table = if change.okuri_ari {
             &mut self.ari
         } else {
             &mut self.nasi
+        };
+        if change.remove {
+            return remove(table, &change.key, &change.word);
         }
+        put_first(table.entry(change.key.clone()).or_default(), &change.word);
+        true
     }
 }
 
