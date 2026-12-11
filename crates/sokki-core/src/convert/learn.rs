@@ -245,12 +245,9 @@ impl Lookup<'_> {
                         }
                     }
                 }
-                None => match ari_unit(self.reading, &f.surface) {
-                    None => {
-                        let entries = history.nasi(self.reading);
-                        got = judge.judge(entries, &f.surface, None, self.unit, self.reading);
-                    }
-                    Some(a) => {
+                None => {
+                    let ari = ari_unit(self.reading, &f.surface);
+                    if let Some(a) = &ari {
                         let dictionary_head = history.has_okuri_ari().then(|| {
                             self.grammar.dictionary_head(
                                 self.dict,
@@ -268,13 +265,13 @@ impl Lookup<'_> {
                                 judge.judge(entries, &word, Some(a.kana), false, &a.key),
                             );
                         }
-                        if self.unit {
-                            let entries = history.nasi(self.reading);
-                            let g = judge.judge(entries, &f.surface, None, true, self.reading);
-                            got = best(got, g);
-                        }
                     }
-                },
+                    if ari.is_none() || self.unit {
+                        let entries = history.nasi(self.reading);
+                        let g = judge.judge(entries, &f.surface, None, self.unit, self.reading);
+                        got = best(got, g);
+                    }
+                }
             }
             (f.learned, f.discount) = got;
         }
