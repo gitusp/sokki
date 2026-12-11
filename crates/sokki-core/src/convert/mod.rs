@@ -212,23 +212,26 @@ impl Converter {
             .and_then(|h| h.reseg(reading));
         let one_unit = marked_whole
             && (okuri.is_some() || first_end.is_some() || reseg.is_some_and(|r| r.len() == 1));
-        let parts = self.registered_parts(reading, &at, from);
+        let parts = self.registered_parts(reading, &at, from, okuri);
         let lattice = self.lattice(req, &at, okuri, cut, &parts);
 
-        let (listed, registered) = match okuri {
-            None if marked_whole => (
-                self.dict.skk_words(reading),
-                self.user_dict().words(reading),
-            ),
-            _ => (Vec::new(), Vec::new()),
+        let listed = match okuri {
+            None if marked_whole => self.dict.skk_words(reading),
+            _ => Vec::new(),
         };
+        let registered: Vec<String> = parts
+            .iter()
+            .filter(|p| marked_whole && p.start == 0 && p.end == len)
+            .filter(|p| p.runs_on == okuri.is_some())
+            .map(|p| p.surface.clone())
+            .collect();
         let unit = |any_inside: bool| {
             let mut fillings = lattice.fillings(0, len, any_inside);
+            let rid = self.dict.unknown_id();
             if okuri.is_none() {
-                let rid = self.dict.unknown_id();
                 rank::add_unspelled_words(&mut fillings, &listed, reading, rid);
-                rank::add_registered_words(&mut fillings, &registered, reading, rid);
             }
+            rank::add_registered_words(&mut fillings, &registered, reading, rid);
             if let Some(history) = history {
                 let lookup = Lookup {
                     history,
@@ -241,7 +244,7 @@ impl Converter {
                 };
                 lookup.apply(&mut fillings, self.dict.unknown_id());
             }
-            rank::order_unit(&mut fillings, &listed, &registered);
+            rank::order_unit(&mut fillings, &listed, &registered, okuri.is_some());
             fillings
         };
         let path_ends = |path: &[usize]| -> Vec<usize> {
@@ -330,22 +333,48 @@ impl Converter {
             .collect()
     }
 
-    /// The words the user registered for each part of `reading` from `from` on, as
-    /// `(start, end, word)` in chars, by start.
+    /// The words the user registered for each part of `reading` from `from` on, by start.
+    /// With okurigana from char `okuri` on, an okuri-ari word for a stem that ends there runs
+    /// from the stem to the reading end, with the okurigana.
     fn registered_parts(
         &self,
         reading: &str,
         at: &[usize],
         from: usize,
-    ) -> Vec<(usize, usize, String)> {
+        okuri: Option<usize>,
+    ) -> Vec<Registered> {
         let user_dict = self.user_dict();
         let len = at.len() - 1;
+        let sub = |x: usize, y: usize| &reading[at[x]..at[y]];
         let mut parts = Vec::new();
         for x in from..len {
             for y in x + 1..=len {
-                let words = user_dict.words(&reading[at[x]..at[y]]);
-                parts.extend(words.into_iter().map(|word| (x, y, word)));
+                parts.extend(
+                    user_dict
+                        .words(sub(x, y))
+                        .into_iter()
+                        .map(|surface| Registered {
+                            start: x,
+                            end: y,
+                            surface,
+                            runs_on: false,
+                        }),
+                );
             }
+            let Some(k) = okuri.filter(|&k| x < k && k < len) else {
+                continue;
+            };
+            let Some(kana) = sub(k, k + 1).chars().next() else {
+                continue;
+            };
+            let tail = sub(k, len);
+            let words = user_dict.okuri_words(&okuri_key(sub(x, k), kana));
+            parts.extend(words.into_iter().map(|word| Registered {
+                start: x,
+                end: len,
+                surface: word + tail,
+                runs_on: true,
+            }));
         }
         parts
     }
@@ -353,14 +382,15 @@ impl Converter {
     /// A registered word is a 名詞,一般 node, the POS characters no entry covers get too. It
     /// costs 1 less than the cheapest 名詞,一般 entry for its reading, so it wins wherever that
     /// entry would, and `REGISTERED_COST` when the reading has none. A word of another POS for
-    /// the reading, as 今日 for きょう, keeps its place in a sentence.
+    /// the reading, as 今日 for きょう, keeps its place in a sentence. An okuri-ari word runs on
+    /// past the reading end, as a word inflected there does.
     fn lattice<'a>(
         &'a self,
         req: &Request<'a>,
         at: &[usize],
         okuri: Option<usize>,
         cut: Option<usize>,
-        registered: &'a [(usize, usize, String)],
+        registered: &'a [Registered],
     ) -> Lattice<'a> {
         let reading = req.reading;
         let len = at.len() - 1;
@@ -377,7 +407,7 @@ impl Converter {
         let mut nodes: Vec<Node<'a>> = Vec::new();
         for x in req.from..len {
             let first = nodes.len();
-            let mine = registered.iter().filter(|(start, ..)| *start == x);
+            let mine = registered.iter().filter(|p| p.start == x);
             let has_mine = mine.clone().next().is_some();
             let mut cheapest: HashMap<usize, i32> = HashMap::new();
             self.dict.for_each_prefix(&reading[at[x]..], |bytes, e| {
@@ -392,10 +422,10 @@ impl Converter {
                     nodes.push(word(x, y, e.lid, e.rid, e.cost.into(), e.surface));
                 }
             });
-            for (_, y, surface) in mine {
-                if !crosses_cut(x, *y) && keeps_okuri(x, *y, surface, noun) {
-                    let cost = cheapest.get(y).map_or(REGISTERED_COST, |c| c - 1);
-                    nodes.push(word(x, *y, noun, noun, cost, surface));
+            let cost = |y: usize| cheapest.get(&y).map_or(REGISTERED_COST, |c| c - 1);
+            for p in mine.clone().filter(|p| !p.runs_on) {
+                if !crosses_cut(x, p.end) && keeps_okuri(x, p.end, &p.surface, noun) {
+                    nodes.push(word(x, p.end, noun, noun, cost(p.end), &p.surface));
                 }
             }
             if let Some(k) = okuri.filter(|_| !crosses_cut(x, len)) {
@@ -428,6 +458,11 @@ impl Converter {
                             put(surface, e.lid, e.rid, e.cost.into());
                         }
                     });
+                    for p in mine.filter(|p| p.runs_on) {
+                        if keeps_okuri(x, len, &p.surface, noun) {
+                            put(&p.surface, noun, noun, cost(len));
+                        }
+                    }
                 }
                 nodes.append(&mut open);
             }
@@ -702,6 +737,15 @@ fn okuri_key(stem: &str, kana: char) -> String {
     let mut key = stem.to_string();
     key.push(grammar::consonant(kana));
     key
+}
+
+/// A word the user registered, over chars `start..end` of the reading being converted.
+struct Registered {
+    start: usize,
+    end: usize,
+    surface: String,
+    /// An okuri-ari word with the okurigana, which runs on past the reading end.
+    runs_on: bool,
 }
 
 fn word(start: usize, end: usize, lid: PosId, rid: PosId, cost: i32, surface: &str) -> Node<'_> {

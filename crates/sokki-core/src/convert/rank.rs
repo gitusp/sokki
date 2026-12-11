@@ -108,7 +108,12 @@ pub(crate) fn add_registered_words(
     }
 }
 
-pub(crate) fn order_unit(fillings: &mut Vec<Filling>, listed: &[&str], registered: &[String]) {
+pub(crate) fn order_unit(
+    fillings: &mut Vec<Filling>,
+    listed: &[&str],
+    registered: &[String],
+    okuri: bool,
+) {
     let hiragana = fillings
         .iter()
         .filter(|f| f.kana == Some(Kana::Hiragana))
@@ -129,7 +134,9 @@ pub(crate) fn order_unit(fillings: &mut Vec<Filling>, listed: &[&str], registere
         f.unit_cost = f.cost;
         f.tier = Tier::Fallback;
         if let Some(newer) = registered.iter().position(|w| *w == f.surface) {
-            f.tier = Tier::Word;
+            // With okurigana SKK-JISYO.L lists nothing, so a word the user learned there is a
+            // fallback too, and stays ahead of a registered word.
+            f.tier = if okuri { Tier::Fallback } else { Tier::Word };
             f.cost = REGISTERED + newer as i32;
         } else if f.kana.is_some() && (f.learned.is_some() || f.discount > 0) {
             // Kana the user committed is what was typed, and it is always there.
