@@ -74,11 +74,9 @@ enum Form {
 
 /// A character typed with no Ctrl, Alt, or Cmd. Its case carries Shift.
 fn plain_char(ev: KeyEvent) -> Option<char> {
-    match keymap::normalize(ev) {
-        KeyEvent {
-            key: Key::Char(c),
-            mods,
-        } if mods == Default::default() && !c.is_control() => Some(c),
+    let m = ev.mods;
+    match ev.key {
+        Key::Char(c) if !(m.ctrl || m.alt || m.cmd || c.is_control()) => Some(c),
         _ => None,
     }
 }

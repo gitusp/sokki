@@ -181,7 +181,7 @@ impl TryFrom<String> for CandidateLabels {
 
 /// Folds an event into the form that bindings are written in. A character carries Shift in
 /// its case, so Shift is dropped, and Ctrl with a letter is the lowercase letter.
-pub(crate) fn normalize(ev: KeyEvent) -> KeyEvent {
+fn normalize(ev: KeyEvent) -> KeyEvent {
     match ev.key {
         Key::Char(c) => KeyEvent {
             key: Key::Char(if ev.mods.ctrl {
