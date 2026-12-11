@@ -12,10 +12,10 @@ pub use history::History;
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::dict::{PosId, SystemDict};
+use crate::dict::{PosId, SystemDict, UserDict};
 use crate::kana::chars;
 use grammar::Grammar;
 use lattice::{End, Frame, INFINITE, Kana, Lattice, Node};
@@ -116,7 +116,15 @@ pub struct Converter {
     dict: SystemDict,
     grammar: Grammar,
     history: Mutex<History>,
-    history_path: Option<PathBuf>,
+    user_dict: Mutex<UserDict>,
+    files: Option<Files>,
+}
+
+/// Where `Converter::save` writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Files {
+    pub history: PathBuf,
+    pub user_dict: PathBuf,
 }
 
 enum Plan {
@@ -126,8 +134,13 @@ enum Plan {
 
 impl Converter {
     /// The bunsetsu of a format 1 history are learned again here, oldest first, each as a
-    /// commit of its own.
-    pub fn new(dict: SystemDict, mut history: History, history_path: Option<PathBuf>) -> Self {
+    /// commit of its own. With no `files`, `save` writes nothing.
+    pub fn new(
+        dict: SystemDict,
+        mut history: History,
+        user_dict: UserDict,
+        files: Option<Files>,
+    ) -> Self {
         let grammar = Grammar::new(&dict);
         for legacy in history.take_legacy() {
             let unit = Unit {
@@ -148,7 +161,8 @@ impl Converter {
             grammar,
             dict,
             history: Mutex::new(history),
-            history_path,
+            user_dict: Mutex::new(user_dict),
+            files,
         }
     }
 
@@ -158,6 +172,12 @@ impl Converter {
 
     fn history(&self) -> MutexGuard<'_, History> {
         self.history.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn user_dict(&self) -> MutexGuard<'_, UserDict> {
+        self.user_dict
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Segments `reading[from..]` into bunsetsu and ranks candidates for each one, using the
@@ -579,11 +599,28 @@ impl Converter {
         ctx.rid = lattice.node(*path.last().unwrap()).rid;
     }
 
-    pub fn save_history(&self) -> std::io::Result<()> {
-        match &self.history_path {
-            Some(path) => self.history().save(path),
-            None => Ok(()),
-        }
+    /// Registers `word` for `key`, a reading in hiragana or an abbrev text, in the user
+    /// dictionary. It is not learned: the commit that follows learns it as any other.
+    pub fn register(&self, key: &str, word: &str) {
+        self.user_dict().register(key, word);
+    }
+
+    /// Writes the learning history, and the user dictionary when a registration changed it.
+    /// Nothing else writes files.
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(files) = &self.files else {
+            return Ok(());
+        };
+        let failed = |path: &Path| {
+            let path = path.display().to_string();
+            move |e: std::io::Error| std::io::Error::new(e.kind(), format!("{path}: {e}"))
+        };
+        self.history()
+            .save(&files.history)
+            .map_err(failed(&files.history))?;
+        self.user_dict()
+            .save(&files.user_dict)
+            .map_err(failed(&files.user_dict))
     }
 }
 

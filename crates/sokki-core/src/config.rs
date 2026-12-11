@@ -76,6 +76,10 @@ impl Paths {
     pub fn history_file(&self) -> PathBuf {
         self.data_dir.join("history.tsv")
     }
+
+    pub fn user_dict(&self) -> PathBuf {
+        self.data_dir.join("user-dict")
+    }
 }
 
 /// Settings from `config.toml`, with defaults for what the file leaves out.

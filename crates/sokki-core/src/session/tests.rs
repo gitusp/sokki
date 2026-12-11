@@ -1065,8 +1065,9 @@ mod abbrev {
 
 mod dates {
     use super::*;
-    use crate::convert::testing::{TempDir, mini_dict};
+    use crate::convert::testing::{TempDir, files, mini_dict};
     use crate::convert::{Converter, History};
+    use crate::dict::UserDict;
 
     fn first_of_march() -> DateTime {
         date(2027, 3, 1).at(9, 5, 0, 0)
@@ -1204,11 +1205,16 @@ mod dates {
         let dir = TempDir::new();
         let path = dir.path().join("history.tsv");
         let mut s = Session::new(Arc::new(Engine {
-            converter: Converter::new(mini_dict(), History::default(), Some(path.clone())),
+            converter: Converter::new(
+                mini_dict(),
+                History::default(),
+                UserDict::default(),
+                Some(files(&path)),
+            ),
             ..engine(Config::default(), KanaTable::builtin())
         }));
         let saved = |s: &Session| {
-            s.engine.converter.save_history().unwrap();
+            s.engine.converter.save().unwrap();
             std::fs::read_to_string(&path).unwrap()
         };
         let nothing = saved(&s);

@@ -1,5 +1,6 @@
-use super::testing::{TempDir, mini_converter, mini_dict};
+use super::testing::{TempDir, files, mini_converter, mini_dict};
 use super::*;
+use crate::dict::UserDict;
 
 fn request<'a>(reading: &'a str, left: Left<'a>) -> Request<'a> {
     Request {
@@ -470,7 +471,12 @@ fn an_abbrev_learns_its_word_after_each_left_bunsetsu() {
 fn learning_survives_a_save_and_load() {
     let dir = TempDir::new();
     let path = dir.path().join("sub").join("history.tsv");
-    let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&path)),
+    );
     let left = "tab\tand\nline";
     let mut ctx = Context::default();
     conv.commit_direct(&mut ctx, left);
@@ -490,9 +496,14 @@ fn learning_survives_a_save_and_load() {
             rid: 0,
         },
     );
-    conv.save_history().unwrap();
+    conv.save().unwrap();
 
-    let loaded = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
+    let loaded = Converter::new(
+        mini_dict(),
+        History::load(&path).unwrap(),
+        UserDict::default(),
+        None,
+    );
     assert_eq!(top(&loaded, START, "かく", Some(1)), "欠く");
     let mut after_left = Context::default();
     loaded.commit_direct(&mut after_left, left);
@@ -519,7 +530,12 @@ fn a_format_1_history_is_learned_again_with_the_bunsetsu_before_each_choice() {
     let dir = TempDir::new();
     let path = dir.path().join("history.tsv");
     std::fs::write(&path, FORMAT_1).unwrap();
-    let conv = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
+    let conv = Converter::new(
+        mini_dict(),
+        History::load(&path).unwrap(),
+        UserDict::default(),
+        None,
+    );
     let picture = after(&conv, "え", "絵", "を");
     assert_eq!(top(&conv, picture.left(), "かく", Some(1)), "書く");
     assert_eq!(top(&conv, START, "かく", Some(1)), "描く", "the newest");
@@ -537,17 +553,23 @@ fn the_first_save_after_a_migration_keeps_the_format_1_file() {
     let conv = Converter::new(
         mini_dict(),
         History::load(&path).unwrap(),
-        Some(path.clone()),
+        UserDict::default(),
+        Some(files(&path)),
     );
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), FORMAT_1);
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.starts_with("# sokki history 2\n"), "{saved}");
 
     choose(&conv, &mut Context::default(), "かんじ", None, "漢字");
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), FORMAT_1);
-    let loaded = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
+    let loaded = Converter::new(
+        mini_dict(),
+        History::load(&path).unwrap(),
+        UserDict::default(),
+        None,
+    );
     assert_eq!(top(&loaded, START, "かんじ", None), "漢字");
     let picture = after(&loaded, "え", "絵", "を");
     assert_eq!(top(&loaded, picture.left(), "かく", Some(1)), "書く");
@@ -563,9 +585,10 @@ fn a_migration_never_overwrites_a_backup() {
     let conv = Converter::new(
         mini_dict(),
         History::load(&path).unwrap(),
-        Some(path.clone()),
+        UserDict::default(),
+        Some(files(&path)),
     );
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     assert_eq!(
         std::fs::read_to_string(&backup).unwrap(),
         "an older backup\n"
@@ -576,15 +599,21 @@ fn a_migration_never_overwrites_a_backup() {
 fn a_format_2_history_saves_without_a_backup() {
     let dir = TempDir::new();
     let path = dir.path().join("history.tsv");
-    let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&path)),
+    );
     choose(&conv, &mut Context::default(), "かんじ", None, "幹事");
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     let conv = Converter::new(
         mini_dict(),
         History::load(&path).unwrap(),
-        Some(path.clone()),
+        UserDict::default(),
+        Some(files(&path)),
     );
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     assert!(!dir.path().join("history.tsv.v1.bak").exists());
 }
 
@@ -592,13 +621,40 @@ fn a_format_2_history_saves_without_a_backup() {
 fn a_missing_history_file_is_an_empty_history() {
     let dir = TempDir::new();
     let history = History::load(&dir.path().join("none.tsv")).unwrap();
-    let conv = Converter::new(mini_dict(), history, None);
+    let conv = Converter::new(mini_dict(), history, UserDict::default(), None);
     assert_eq!(top(&conv, START, "かんじ", None), "感じ");
 }
 
 #[test]
+fn save_writes_the_user_dictionary_after_a_registration() {
+    let dir = TempDir::new();
+    let history = dir.path().join("history.tsv");
+    let user_dict = dir.path().join("user-dict");
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&history)),
+    );
+    conv.save().unwrap();
+    assert!(history.exists());
+    assert!(!user_dict.exists());
+    conv.register("てがみ", "letter");
+    conv.register("gh", "GitHub");
+    conv.save().unwrap();
+    let saved = UserDict::load(&user_dict).unwrap();
+    assert_eq!(saved.words("てがみ"), ["letter"]);
+    assert_eq!(saved.words("gh"), ["GitHub"]);
+}
+
+#[test]
 fn the_oldest_learning_goes_first_past_the_cap() {
-    let conv = Converter::new(mini_dict(), History::with_cap(10), None);
+    let conv = Converter::new(
+        mini_dict(),
+        History::with_cap(10),
+        UserDict::default(),
+        None,
+    );
     let full_width = |text: &str| conv.convert_abbrev(text, START).candidates[1].clone();
     for i in 0..11 {
         let text = format!("a{i}");

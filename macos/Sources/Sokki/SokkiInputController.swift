@@ -6,7 +6,7 @@ import SokkiKit
 
 let log = Logger(subsystem: "io.github.gitusp.inputmethod.sokki", category: "ime")
 
-/// The dictionary and learning history, loaded once per process. When it fails to load, every
+/// The dictionaries and learning history, loaded once per process. When it fails to load, every
 /// key passes through to the application.
 let engine: SokkiEngine? = {
     do {
@@ -17,9 +17,9 @@ let engine: SokkiEngine? = {
     }
 }()
 
-func saveHistory() {
+func save() {
     do {
-        try engine?.saveHistory()
+        try engine?.save()
     } catch {
         log.error("\(String(describing: error), privacy: .public)")
     }
@@ -81,7 +81,7 @@ final class SokkiInputController: IMKInputController {
     override func deactivateServer(_ sender: Any!) {
         commitComposition(sender)
         CandidatePanel.shared.hide()
-        saveHistory()
+        save()
         super.deactivateServer(sender)
     }
 

@@ -91,10 +91,7 @@ pub fn repl(mut args: Vec<String>) -> Result<(), String> {
     let mut session = Session::new(Arc::clone(&engine));
     let text = with_raw_terminal(|out| run(&mut session, out)).map_err(|e| e.to_string())?;
     println!("{text}");
-    engine
-        .converter
-        .save_history()
-        .map_err(|e| format!("saving the history: {e}"))
+    engine.converter.save().map_err(|e| format!("saving: {e}"))
 }
 
 fn with_raw_terminal<T>(f: impl FnOnce(&mut io::Stdout) -> io::Result<T>) -> io::Result<T> {

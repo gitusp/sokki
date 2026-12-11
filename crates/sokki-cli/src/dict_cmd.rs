@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sokki_core::dict::{self, Source, SystemDict};
-use sokki_core::{Converter, History, Left, Paths, Request, Segment};
+use sokki_core::{Converter, History, Left, Paths, Request, Segment, UserDict};
 
 use crate::{paths, take_option, take_switch};
 
@@ -177,7 +177,9 @@ pub fn convert(mut args: Vec<String>) -> Result<(), String> {
     };
     let history_path = paths.history_file();
     let history = History::load(&history_path).map_err(io_error(&history_path))?;
-    let converter = Converter::new(open_dict(&paths)?, history, None);
+    let user_dict_path = paths.user_dict();
+    let user_dict = UserDict::load(&user_dict_path).map_err(io_error(&user_dict_path))?;
+    let converter = Converter::new(open_dict(&paths)?, history, user_dict, None);
     let segments = convert_from_start(&converter, reading);
     println!("{}", top_surface(&segments));
     let chars: Vec<char> = reading.chars().collect();
@@ -214,7 +216,7 @@ pub fn eval(mut args: Vec<String>) -> Result<(), String> {
     let started = Instant::now();
     let dict = open_dict(&paths)?;
     let load = started.elapsed();
-    let converter = Converter::new(dict, History::default(), None);
+    let converter = Converter::new(dict, History::default(), UserDict::default(), None);
     fault_in_dictionary(&converter, &rows);
     let mut times = Vec::with_capacity(rows.len());
     let mut failures = Vec::new();

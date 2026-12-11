@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{Converter, History};
-use crate::dict::{Source, SystemDict, build};
+use super::{Converter, Files, History};
+use crate::dict::{Source, SystemDict, UserDict, build};
 
 fn connection_text(bin: &[u8]) -> String {
     bin.chunks_exact(2)
@@ -30,7 +30,15 @@ pub(crate) fn mini_dict() -> SystemDict {
 }
 
 pub(crate) fn mini_converter() -> Converter {
-    Converter::new(mini_dict(), History::default(), None)
+    Converter::new(mini_dict(), History::default(), UserDict::default(), None)
+}
+
+/// `history` and a `user-dict` beside it.
+pub(crate) fn files(history: &Path) -> Files {
+    Files {
+        history: history.to_path_buf(),
+        user_dict: history.with_file_name("user-dict"),
+    }
 }
 
 pub(crate) struct TempDir(PathBuf);

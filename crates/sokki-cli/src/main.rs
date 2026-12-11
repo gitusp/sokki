@@ -13,8 +13,8 @@ const USAGE: &str = "usage:
   sokki keys <notation>             feed keys to a session and print commits and the view
   sokki repl                        type into a session in the terminal
 
-Every command takes --data-dir <dir> to read system.dict and history.tsv from <dir>
-instead of $XDG_DATA_HOME/sokki.";
+Every command takes --data-dir <dir> to read system.dict, history.tsv and user-dict from
+<dir> instead of $XDG_DATA_HOME/sokki.";
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();

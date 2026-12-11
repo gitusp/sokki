@@ -168,7 +168,7 @@ fn a_missing_dictionary_is_a_dictionary_error() {
 }
 
 #[test]
-fn save_history_writes_the_file() {
+fn save_writes_the_history() {
     let dirs = Dirs::new("history", true);
     let engine = Arc::new(dirs.engine().unwrap());
     let session = SokkiSession::new(Arc::clone(&engine));
@@ -176,7 +176,7 @@ fn save_history_writes_the_file() {
         session.handle_key(char_key(c));
     }
     session.handle_key(key(Key::Enter));
-    engine.save_history().unwrap();
+    engine.save().unwrap();
     let saved = std::fs::read_to_string(dirs.0.join("data/history.tsv")).unwrap();
     assert!(saved.contains("\t書\t"), "{saved}");
 }
