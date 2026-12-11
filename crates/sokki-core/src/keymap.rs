@@ -211,15 +211,10 @@ fn default_tables() -> Tables {
 fn compile(tables: &Tables) -> Result<Keymap, KeymapError> {
     let mut bindings = HashMap::new();
     for (context_name, actions) in tables {
-        let context = parse_name(context_name).ok_or_else(|| KeymapError::UnknownContext {
-            context: context_name.clone(),
-        })?;
+        let context = parse_name(context_name).expect("keymap.toml names its contexts");
         let mut owners: HashMap<KeyEvent, &String> = HashMap::new();
         for (action_name, keys) in actions {
-            let action = parse_name(action_name).ok_or_else(|| KeymapError::UnknownAction {
-                context: context_name.clone(),
-                action: action_name.clone(),
-            })?;
+            let action = parse_name(action_name).expect("keymap.toml names its actions");
             for key in keys {
                 let ev = parse_key(key).map_err(|source| KeymapError::BadKey {
                     context: context_name.clone(),
