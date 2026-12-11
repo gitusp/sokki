@@ -1410,3 +1410,182 @@ mod context {
         assert_eq!(focused_text(&s), "瓜");
     }
 }
+
+mod registering {
+    use super::*;
+    use SpanStyle::{Converted, Focused, Input};
+
+    #[test]
+    fn ctrl_r_types_a_word_for_the_focused_bunsetsu_inline() {
+        let mut s = session();
+        type_keys(&mut s, "Sokkiwotsukau<space><S-left>");
+        let after = s.view().preedit[2..].to_vec();
+        assert!(after.iter().all(|p| p.style == Converted));
+        let after_text: String = after.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(press(&mut s, "<C-r>"), handled(""));
+        assert_eq!(preedit(&s), format!("▼[そっき: ]{after_text}"));
+        assert_eq!(type_keys(&mut s, "lsokki"), "");
+        let view = s.view();
+        let mut expected = vec![
+            span("▼", Input),
+            span("[そっき: sokki", Input),
+            span("]", Input),
+        ];
+        expected.extend(after);
+        assert_eq!(view.preedit, expected);
+        assert_eq!(view.cursor, 12);
+        assert_eq!(view.candidates, None);
+        assert_eq!((view.mode, s.mode()), (InputMode::Ascii, InputMode::Ascii));
+    }
+
+    #[test]
+    fn enter_registers_the_word_and_moves_on_as_a_candidate_label_does() {
+        let mut s = session();
+        type_keys(&mut s, "Sokkiwotsukau<space><S-left><C-r>lsokki");
+        assert_eq!(press(&mut s, "<enter>"), handled(""));
+        let view = s.view();
+        assert_eq!(view.preedit[1], span("sokki", Converted));
+        assert_eq!(view.preedit[2].style, Focused);
+        assert_eq!(view.candidates, None);
+        assert_eq!(s.mode(), InputMode::Hiragana);
+        let sentence = type_keys(&mut s, "<enter>");
+        assert!(sentence.starts_with("sokki"), "{sentence}");
+        type_keys(&mut s, "Sokkiwotsukau<space>");
+        assert!(preedit(&s).starts_with("▼sokki"), "{}", preedit(&s));
+    }
+
+    #[test]
+    fn registering_on_the_last_bunsetsu_commits_and_the_word_comes_first_next_time() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "Kyou<space><C-r>lKYOU<enter>"), "KYOU");
+        assert_eq!(preedit(&s), "");
+        type_keys(&mut s, "<C-j>Kyou<space>");
+        assert_eq!(focused_text(&s), "KYOU");
+    }
+
+    #[test]
+    fn the_word_is_typed_with_the_input_in_any_mode() {
+        let mut s = session();
+        assert_eq!(type_keys(&mut s, "Kyou<space><C-r>Guguq<enter>"), "ググ");
+        type_keys(&mut s, "Kyou<space><C-r>Kanji<space>");
+        let view = s.view();
+        assert_eq!(view.preedit[1].text, "[きょう: ");
+        assert_eq!(view.preedit[2].text, "▼");
+        assert_eq!(view.preedit[3].style, Focused);
+        assert_eq!(view.preedit[4].text, "]");
+        type_keys(&mut s, "<space>");
+        let list = s
+            .view()
+            .candidates
+            .expect("the window inside is the window");
+        let chosen = list.items[list.selected].clone();
+        assert_eq!(focused_text(&s), chosen);
+        type_keys(&mut s, "<enter>no");
+        assert_eq!(preedit(&s), format!("▼[きょう: {chosen}の]"));
+        assert_eq!(type_keys(&mut s, "<enter>"), format!("{chosen}の"));
+    }
+
+    #[test]
+    fn keys_the_input_passes_on_delete_cancel_and_type_into_the_word() {
+        let mut s = session();
+        type_keys(&mut s, "Kyou<space>");
+        let before = s.view();
+        type_keys(&mut s, "<C-r>labc<bs>");
+        assert_eq!(preedit(&s), "▼[きょう: ab]");
+        type_keys(&mut s, "<C-j>k");
+        assert_eq!(preedit(&s), "▼[きょう: abk]");
+        type_keys(&mut s, "<bs><bs>");
+        assert_eq!(preedit(&s), "▼[きょう: a]");
+        for key in ["<space>", "<left>", "<f6>"] {
+            assert_eq!(press(&mut s, key), handled(""), "{key}");
+        }
+        assert_eq!(preedit(&s), "▼[きょう: a ]");
+        assert_eq!(press(&mut s, "<C-g>"), handled(""));
+        assert_eq!(s.view(), before);
+        type_keys(&mut s, "<C-r>Ka<esc>");
+        assert_eq!(preedit(&s), "▼[きょう: ]");
+        assert_eq!(press(&mut s, "<esc>"), handled(""));
+        assert_eq!(s.view(), before);
+        type_keys(&mut s, "<C-r><enter>");
+        assert_eq!(s.view(), before);
+    }
+
+    #[test]
+    fn a_window_open_or_an_abbrev_registers_too() {
+        let mut s = session();
+        type_keys(&mut s, "Kyou<space><space>");
+        assert!(s.view().candidates.is_some());
+        type_keys(&mut s, "<C-r>");
+        assert_eq!(s.view().candidates, None);
+        assert_eq!(type_keys(&mut s, "lKYOU<enter>"), "KYOU");
+        type_keys(&mut s, "<C-j>/gh<space><C-r>");
+        assert_eq!(preedit(&s), "▼[gh: ]");
+        assert_eq!(type_keys(&mut s, "lGitHub<enter>"), "GitHub");
+        type_keys(&mut s, "<C-j>/gh<space>");
+        assert_eq!(focused_text(&s), "GitHub");
+    }
+
+    #[test]
+    fn a_word_with_okurigana_registers_its_stem() {
+        let mut s = session();
+        type_keys(&mut s, "HogeRu<C-r>");
+        assert_eq!(preedit(&s), "▼[ほげ*る: ]");
+        type_keys(&mut s, "lHOGE<C-j>ru");
+        assert_eq!(preedit(&s), "▼[ほげ*る: HOGEる]");
+        assert_eq!(type_keys(&mut s, "<enter>"), "HOGEる");
+        type_keys(&mut s, "HogeRe");
+        assert_eq!(focused_text(&s), "HOGEれ");
+        type_keys(&mut s, "<C-r>lHOKE<enter>");
+        type_keys(&mut s, "HogeRo");
+        assert_eq!(focused_text(&s), "HOKEろ");
+    }
+
+    #[test]
+    fn a_bunsetsu_of_okurigana_alone_has_nothing_to_register() {
+        let mut s = session();
+        type_keys(&mut s, "KaKu<S-left><right>");
+        let before = s.view();
+        assert_eq!(before.preedit.last().unwrap().style, Focused);
+        assert_eq!(press(&mut s, "<C-r>"), handled(""));
+        assert_eq!(s.view(), before);
+    }
+
+    #[test]
+    fn q_inside_toggles_a_conversion_and_commits_a_reading_in_katakana() {
+        let mut s = session();
+        type_keys(&mut s, "Kyou<space><C-r>Kanji<space>q");
+        assert_eq!(preedit(&s), "▼[きょう: ▼カンジ]");
+        assert_eq!(focused_text(&s), "カンジ");
+        assert_eq!(type_keys(&mut s, "<enter>Guguq<enter>"), "カンジググ");
+    }
+
+    #[test]
+    fn a_registration_nests() {
+        let mut s = session();
+        type_keys(&mut s, "Kyou<space><C-r>Kanji<space><C-r>");
+        assert_eq!(preedit(&s), "▼[きょう: ▼[かんじ: ]]");
+        type_keys(&mut s, "lKANJI<enter>");
+        assert_eq!(preedit(&s), "▼[きょう: KANJI]");
+        assert_eq!(s.mode(), InputMode::Hiragana);
+        assert_eq!(type_keys(&mut s, "<enter>"), "KANJI");
+        type_keys(&mut s, "Kanji<space>");
+        assert_eq!(focused_text(&s), "KANJI");
+    }
+
+    #[test]
+    fn set_mode_switches_the_word_s_input_and_flush_drops_the_registration() {
+        let mut s = session();
+        type_keys(&mut s, "Kyou<space>");
+        let outer = focused_text(&s);
+        type_keys(&mut s, "<C-r>Ka");
+        assert_eq!(s.set_mode(InputMode::Katakana), handled(""));
+        assert_eq!(preedit(&s), "▼[きょう: か]");
+        assert_eq!(s.mode(), InputMode::Katakana);
+        assert_eq!(s.view().mode, InputMode::Katakana);
+        type_keys(&mut s, "ki");
+        assert_eq!(preedit(&s), "▼[きょう: かキ]");
+        assert_eq!(s.flush(), handled(&outer));
+        assert_eq!(preedit(&s), "");
+        assert_eq!(s.mode(), InputMode::Hiragana);
+    }
+}
