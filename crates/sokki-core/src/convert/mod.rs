@@ -225,9 +225,7 @@ impl Converter {
         let unit = |any_inside: bool| {
             let mut fillings = lattice.fillings(0, len, any_inside);
             let rid = self.dict.unknown_id();
-            if okuri.is_none() {
-                rank::add_unspelled_words(&mut fillings, &listed, reading, rid);
-            }
+            rank::add_unspelled_words(&mut fillings, &listed, reading, rid);
             rank::add_registered_words(&mut fillings, &registered, reading, rid);
             let lookup = Lookup {
                 history,
@@ -290,10 +288,10 @@ impl Converter {
             }
         };
 
-        let mut segments: Vec<(usize, usize, Vec<Filling>)> = Vec::new();
         match plan {
-            Plan::Whole(fillings) => segments.push((0, len, fillings)),
+            Plan::Whole(fillings) => vec![self.segment(0, len, reading, fillings, &registered)],
             Plan::Ends(ends) => {
+                let mut segments = Vec::new();
                 let mut start = from;
                 let mut context = req.left.text.to_string();
                 for end in ends {
@@ -313,17 +311,12 @@ impl Converter {
                     if let Some(f) = fillings.first() {
                         context.clone_from(&f.surface);
                     }
-                    segments.push((start, end, fillings));
+                    segments.push(self.segment(start, end, sub(start, end), fillings, &registered));
                     start = end;
                 }
+                segments
             }
         }
-        segments
-            .into_iter()
-            .map(|(start, end, fillings)| {
-                self.segment(start, end, sub(start, end), fillings, &registered)
-            })
-            .collect()
     }
 
     fn registered_parts(
@@ -451,15 +444,7 @@ impl Converter {
                 }
                 nodes.append(&mut open);
             }
-            let unknown = self.dict.unknown_id();
-            nodes.push(word(
-                x,
-                x + 1,
-                unknown,
-                unknown,
-                UNKNOWN_COST,
-                sub(x, x + 1),
-            ));
+            nodes.push(word(x, x + 1, noun, noun, UNKNOWN_COST, sub(x, x + 1)));
             for node in &mut nodes[first..] {
                 node.kana = Kana::of(node.surface, sub(node.start, node.end));
             }
