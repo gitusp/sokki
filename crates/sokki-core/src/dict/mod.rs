@@ -15,7 +15,8 @@ use std::sync::Arc;
 use fst::automaton::{Automaton, Str};
 use fst::{IntoStreamer, Streamer};
 
-/// A Mozc part-of-speech id from `id.def`. 0 is BOS/EOS.
+/// A Mozc part-of-speech id from `id.def`. 0 is BOS/EOS. A `SystemDict` gives only ids below
+/// its `pos_count`, and its lookups by id take only those.
 pub type PosId = u16;
 
 // `system.dict` layout. All integers are little-endian.
@@ -381,39 +382,31 @@ impl SystemDict {
         std::str::from_utf8(bytes).ok()
     }
 
-    fn id(&self, id: PosId) -> usize {
-        if usize::from(id) < self.pos_count {
-            usize::from(id)
-        } else {
-            0
-        }
-    }
-
     /// Cost of connecting a node whose right id is `rid` to a node whose left id is `lid`.
     pub fn connection(&self, rid: PosId, lid: PosId) -> i32 {
-        let cell = self.id(rid) * self.pos_count + self.id(lid);
+        let cell = usize::from(rid) * self.pos_count + usize::from(lid);
         u16_at(self.data(), self.matrix.start + cell * 2) as i16 as i32
     }
 
     /// Whether Mozc's `segmenter.def` puts a bunsetsu boundary between `rid` and `lid`.
     pub fn is_boundary(&self, rid: PosId, lid: PosId) -> bool {
-        let cell = self.id(rid) * self.pos_count + self.id(lid);
+        let cell = usize::from(rid) * self.pos_count + usize::from(lid);
         self.data()[self.boundary.start + cell / 8] & (1 << (cell % 8)) != 0
     }
 
     /// `boundary.def` PREFIX penalty for a bunsetsu that starts with `lid`.
     pub fn prefix_penalty(&self, lid: PosId) -> i32 {
-        u16_at(self.data(), self.penalties.start + self.id(lid) * 4).into()
+        u16_at(self.data(), self.penalties.start + usize::from(lid) * 4).into()
     }
 
     /// `boundary.def` SUFFIX penalty for a bunsetsu that ends with `rid`.
     pub fn suffix_penalty(&self, rid: PosId) -> i32 {
-        u16_at(self.data(), self.penalties.start + self.id(rid) * 4 + 2).into()
+        u16_at(self.data(), self.penalties.start + usize::from(rid) * 4 + 2).into()
     }
 
     /// The `id.def` name of `id`, as `動詞,自立,*,*,五段・カ行イ音便,連用タ接続,*`.
     pub fn pos_name(&self, id: PosId) -> &str {
-        let range = self.pos_names[self.id(id)].clone();
+        let range = self.pos_names[usize::from(id)].clone();
         std::str::from_utf8(&self.data()[range]).unwrap_or_default()
     }
 
