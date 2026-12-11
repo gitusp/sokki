@@ -1,5 +1,5 @@
 use super::*;
-use crate::convert::testing::{TempDir, mini_dict};
+use crate::convert::testing::{TempDir, mini_dict, mini_source};
 
 const NAMES: [&str; 5] = [
     "BOS/EOS,*,*,*,*,*,*",
@@ -182,6 +182,24 @@ fn other_bytes_are_not_a_dictionary() {
 }
 
 #[test]
+fn verify_finds_a_flipped_byte_in_either_index() {
+    let mut bytes = Vec::new();
+    build(&mini_source(), &mut bytes).unwrap();
+    SystemDict::from_bytes(bytes.clone())
+        .unwrap()
+        .verify()
+        .unwrap();
+    for section in [Section::Index, Section::SkkIndex] {
+        let at = 24 + section as usize * 16;
+        let middle = u64_at(&bytes, at) + u64_at(&bytes, at + 8) / 2;
+        let mut flipped = bytes.clone();
+        flipped[middle as usize] ^= 0x01;
+        let dict = SystemDict::from_bytes(flipped).unwrap();
+        assert!(matches!(dict.verify(), Err(DictError::BadFormat)));
+    }
+}
+
+#[test]
 fn a_dictionary_of_another_format_asks_for_a_rebuild() {
     let (mut bytes, _) = compile(&source());
     bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
@@ -226,6 +244,14 @@ fn lisp_empty_and_repeated_candidates_are_dropped_with_keys_they_leave_empty() {
     assert_eq!(dict.skk_words("io"), ["入出力"]);
     assert!(dict.skk_words("lisp").is_empty());
     assert_eq!(stats.skk_keys, 1);
+}
+
+#[test]
+fn skk_candidates_with_a_control_character_are_dropped() {
+    let mut src = source();
+    src.skk_jisyo = r#"{"okuri_nasi": {"cls": ["\u001b[2J", "消去"]}}"#.into();
+    let dict = SystemDict::from_bytes(compile(&src).0).unwrap();
+    assert_eq!(dict.skk_words("cls"), ["消去"]);
 }
 
 #[test]
@@ -317,6 +343,31 @@ mod user_dict {
         let dir = TempDir::new();
         let (_, dict) = dict_with(&dir, "ぐぐ /ググ/\n");
         assert_eq!(dict.words("ぐぐ"), ["ググ"]);
+    }
+
+    #[test]
+    fn a_word_with_a_control_character_is_not_a_word() {
+        let dir = TempDir::new();
+        let (_, dict) = dict_with(&dir, r#"くりあ /(concat "\033[2J")/消去/"#);
+        assert_eq!(dict.words("くりあ"), ["消去"]);
+    }
+
+    #[test]
+    fn a_key_that_starts_with_a_semicolon_survives_a_save() {
+        let dir = TempDir::new();
+        let path = dir.path().join("user-dict");
+        let mut dict = UserDict::load(&path).unwrap();
+        dict.register(";sig", "Signature");
+        dict.save(&path).unwrap();
+        assert_eq!(UserDict::load(&path).unwrap().words(";sig"), ["Signature"]);
+    }
+
+    #[test]
+    fn a_line_whose_key_has_a_space_is_a_comment() {
+        let dir = TempDir::new();
+        let (_, dict) = dict_with(&dir, ";; a /b/\n;; see /usr/share/skk/\n");
+        assert!(dict.words(";; a").is_empty());
+        assert!(dict.words(";; see").is_empty());
     }
 
     #[test]

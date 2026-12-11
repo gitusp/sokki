@@ -34,9 +34,10 @@ impl UserDict {
             match line.trim_end() {
                 ARI => ari = true,
                 NASI => ari = false,
-                comment if comment.starts_with(';') => {}
-                entry => {
-                    let Some((key, words)) = entry.split_once(" /") else {
+                line => {
+                    let Some((key, words)) =
+                        line.split_once(" /").filter(|(k, _)| !k.contains(' '))
+                    else {
                         continue;
                     };
                     let table = if ari { &mut dict.ari } else { &mut dict.nasi };
@@ -177,17 +178,16 @@ fn write(word: &str) -> String {
     out
 }
 
-/// The word an SKK-JISYO candidate stands for: without its `;annotation`, and with a
-/// `(concat "...")` evaluated. None for any other Lisp, which sokki does not run.
 fn read(candidate: &str) -> Option<String> {
     let text = candidate
         .split_once(';')
         .map_or(candidate, |(text, _)| text);
-    match text.strip_prefix("(concat") {
-        Some(args) => concat(args.strip_suffix(')')?),
-        None if text.starts_with('(') => None,
-        None => Some(text.to_string()),
-    }
+    let word = match text.strip_prefix("(concat") {
+        Some(args) => concat(args.strip_suffix(')')?)?,
+        None if text.starts_with('(') => return None,
+        None => text.to_string(),
+    };
+    (!word.contains(char::is_control)).then_some(word)
 }
 
 fn concat(args: &str) -> Option<String> {

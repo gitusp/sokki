@@ -39,7 +39,9 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
     match args.as_slice() {
         [cmd] if cmd == "build" => {}
         [cmd] if cmd == "check" && mozc.is_none() => {
-            open_dict(&paths)?;
+            open_dict(&paths)?
+                .verify()
+                .map_err(dict_error(&paths.system_dict()))?;
             println!("{}: ok", paths.system_dict().display());
             return Ok(());
         }
@@ -65,7 +67,7 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
     let src = read_source(&dir, &skk)?;
     let out = paths.system_dict();
     std::fs::create_dir_all(&paths.data_dir).map_err(io_error(&paths.data_dir))?;
-    let tmp = out.with_extension("dict.tmp");
+    let tmp = out.with_extension(format!("dict.{}.tmp", std::process::id()));
     let write = || -> Result<dict::BuildStats, String> {
         let mut w = BufWriter::new(File::create(&tmp).map_err(io_error(&tmp))?);
         let stats = dict::build(&src, &mut w).map_err(|e| e.to_string())?;
@@ -109,7 +111,7 @@ fn fetch(url: &str, dir: &Path, name: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(io_error(dir))?;
     eprintln!("downloading {url}");
     let mut response = ureq::get(url).call().map_err(|e| format!("{url}: {e}"))?;
-    let part = dir.join(format!("{name}.part"));
+    let part = dir.join(format!("{name}.{}.part", std::process::id()));
     let mut file = File::create(&part).map_err(io_error(&part))?;
     std::io::copy(&mut response.body_mut().as_reader(), &mut file)
         .map_err(|e| format!("{url}: {e}"))?;
@@ -142,9 +144,13 @@ fn read_source(dir: &Path, skk_jisyo: &Path) -> Result<Source, String> {
     })
 }
 
+fn dict_error(path: &Path) -> impl Fn(dict::DictError) -> String + '_ {
+    move |e| format!("{}: {e}. {}", path.display(), e.remedy())
+}
+
 fn open_dict(paths: &Paths) -> Result<SystemDict, String> {
     let path = paths.system_dict();
-    SystemDict::open(&path).map_err(|e| format!("{}: {e}. {}", path.display(), e.remedy()))
+    SystemDict::open(&path).map_err(dict_error(&path))
 }
 
 fn convert_from_start(converter: &Converter, reading: &str) -> Vec<Segment> {

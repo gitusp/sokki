@@ -325,7 +325,7 @@ prev_candidate = ["S-space", "up", "C-p"]
 
 ### 辞書
 
-`sokki dict build` は Mozc の `src/data/dictionary_oss/` (`dictionary00.txt`〜`dictionary09.txt`、`id.def`、`connection_single_column.txt`) と `src/data/rules/` (`segmenter.def`、`boundary.def`) を、固定したコミットからダウンロードしてコンパイルします。辞書の行は `読み\t左ID\t右ID\tコスト\t表記` です。
+`sokki dict build` は Mozc の `src/data/dictionary_oss/` (`dictionary00.txt`〜`dictionary09.txt`、`id.def`、`connection_single_column.txt`) と `src/data/rules/` (`segmenter.def`、`boundary.def`) を、固定したコミットからダウンロードしてコンパイルします。辞書の行は `読み\t左ID\t右ID\tコスト\t表記` です。表記に制御文字を含む行は除きます。
 
 候補の段と abbrev のために、skk-dev/dict の `json/SKK-JISYO.L.json` も固定したコミットからダウンロードします。SKK-JISYO.L を JSON にしたもので、注釈は除いてあります。`okuri_nasi` は見出しから候補の配列への表です。`okuri_ari` は使いません。
 
@@ -337,10 +337,10 @@ prev_candidate = ["S-space", "up", "C-p"]
 - 連接コスト行列。`connection_single_column.txt` の `i` 番目の値は `rid = i / N`、`lid = i % N` の要素
 - 文節境界のビット表。`segmenter.def` の規則を `id.def` の品詞名に当てて、全 `(rid, lid)` について前もって計算する。規則は上から最初に一致したものが勝ち、どれにも一致しなければ境界、`rid == 0` か `lid == 0` も境界。パターンの `*` は `[^,]+` で、品詞名の先頭から照合する (Mozc の `gen_segmenter_code.py` と同じ)
 - `boundary.def` の PREFIX、SUFFIX ペナルティ (Mozc の `gen_boundary_data.py` と同じ照合)
-- SKK-JISYO.L の `okuri_nasi` の見出しから候補の並びへの `fst::Map` と、候補の配列。候補の文字列は表記の文字列領域に入れる。`#` (数値変換の印) を含まない見出しを、かなも ASCII もすべて残す。空の候補、`(` で始まる候補 (Lisp)、重複は除く。候補の順は辞書のまま。`SystemDict::skk_words` で引く
+- SKK-JISYO.L の `okuri_nasi` の見出しから候補の並びへの `fst::Map` と、候補の配列。候補の文字列は表記の文字列領域に入れる。`#` (数値変換の印) を含まない見出しを、かなも ASCII もすべて残す。空の候補、`(` で始まる候補 (Lisp)、制御文字を含む候補、重複は除く。候補の順は辞書のまま。`SystemDict::skk_words` で引く
 - `id.def` の品詞名。`SystemDict::pos_name` で引く
 
-ヘッダーには形式の版があります。今の版は 5 です。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。`sokki dict check` は、今の sokki が辞書を読めるかを確かめます。
+ヘッダーには形式の版があります。今の版は 5 です。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。`sokki dict check` は、今の sokki が辞書を読めるかと、2 つの索引 (`fst::Map`) のチェックサムが合うかを確かめます。
 
 ### ユーザー辞書
 
@@ -354,8 +354,8 @@ prev_candidate = ["S-space", "up", "C-p"]
 gh /GitHub/
 ```
 
-- 最初の印の行より前の項目は送りなしです。`;` で始まるほかの行は読み飛ばし、保存すると消えます。
-- 候補はファイルに書かれたまま持ち、引くときに読みます。`;注釈` は除きます。`(concat "...")` は、8 進のエスケープ (`\057` は `/`、`\073` は `;`)、`\\`、`\"` を読んで文字列にします。ほかの Lisp は使いません。
+- 最初の印の行より前の項目は送りなしです。最初の ` /` より前に空白のない行が項目です。ほかの行は読み飛ばし、保存すると消えます。`;sig /Signature/` は `;sig` の項目で、`;; -*- mode: ... -*-` や `;; see /usr/share` は読み飛ばします。
+- 候補はファイルに書かれたまま持ち、引くときに読みます。`;注釈` は除きます。`(concat "...")` は、8 進のエスケープ (`\057` は `/`、`\073` は `;`)、`\\`、`\"` を読んで文字列にします。ほかの Lisp と、制御文字を含む語は使いません。
 - `/` や `;` を含む語と、`(` か `[` で始まる語は、登録するときに `(concat "...")` で書きます。`[` で始まる語をそのまま書くと、送りありの `[る/.../]` と読み違えるからです。
 - 送りありの項目の `[る/.../]` は、その送り仮名だけの語なので引きません。保存すると残ります。
 - 1 つの見出しの中では新しい語が先です。すでにある語を登録すると先頭に移ります。

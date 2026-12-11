@@ -8,6 +8,7 @@ pub use user::UserDict;
 
 use std::io::Write;
 use std::ops::Range;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -113,7 +114,7 @@ pub struct Source {
     pub boundary_def: String,
     /// SKK-JISYO.L in the JSON form of skk-dev/dict. The dictionary keeps its `okuri_nasi`
     /// entries whose key has no `#`, which marks a number template, and drops candidates that
-    /// are empty or start with `(`, which are Lisp.
+    /// are empty, start with `(`, which are Lisp, or hold a control character.
     pub skk_jisyo: String,
 }
 
@@ -312,6 +313,13 @@ impl SystemDict {
         })
     }
 
+    /// Checks the checksums of the two indexes. Opening does not check them, so a corrupt index
+    /// opens and only lookups go wrong.
+    pub fn verify(&self) -> Result<(), DictError> {
+        self.index.verify().map_err(|_| DictError::BadFormat)?;
+        self.skk_index.verify().map_err(|_| DictError::BadFormat)
+    }
+
     fn data(&self) -> &[u8] {
         self.bytes.as_ref().as_ref()
     }
@@ -435,7 +443,12 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     let tmp = dir.join(name);
-    let mut file = std::fs::File::create(&tmp)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);

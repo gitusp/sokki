@@ -159,7 +159,11 @@ fn parse_okuri_nasi(text: &str) -> Result<Vec<(String, Vec<String>)>, DictError>
         .filter_map(|(key, candidates)| {
             let mut kept: Vec<String> = Vec::new();
             for c in candidates {
-                if !c.is_empty() && !c.starts_with('(') && !kept.contains(&c) {
+                if !c.is_empty()
+                    && !c.starts_with('(')
+                    && !c.contains(char::is_control)
+                    && !kept.contains(&c)
+                {
                     kept.push(c);
                 }
             }
@@ -236,6 +240,9 @@ fn parse_dictionaries(texts: &[String], n: usize) -> Result<Vec<Word<'_>>, DictE
             let cost = fields[3].parse().map_err(|_| bad("bad cost"))?;
             if fields[0].is_empty() || fields[4].is_empty() {
                 return Err(bad("empty reading or surface"));
+            }
+            if fields[4].contains(char::is_control) {
+                continue;
             }
             words.push(Word {
                 reading: fields[0],

@@ -1,4 +1,4 @@
-use super::testing::{TempDir, files, mini_converter, mini_dict};
+use super::testing::{TempDir, files, mini_converter, mini_dict, mini_source};
 use super::*;
 use crate::dict::UserDict;
 
@@ -645,6 +645,55 @@ fn save_writes_the_user_dictionary_after_a_registration() {
     let saved = UserDict::load(&user_dict).unwrap();
     assert_eq!(saved.words("てがみ"), ["letter"]);
     assert_eq!(saved.words("gh"), ["GitHub"]);
+}
+
+#[test]
+fn a_dictionary_row_with_a_control_character_is_not_offered() {
+    let mut src = mini_source();
+    src.dictionaries
+        .push("かんじ\t213\t213\t0\t漢\u{1b}[2J字\n".into());
+    let mut bytes = Vec::new();
+    crate::dict::build(&src, &mut bytes).unwrap();
+    let dict = SystemDict::from_bytes(bytes).unwrap();
+    let conv = Converter::new(dict, History::default(), UserDict::default(), None);
+    let segments = conv.convert(&request("かんじ", START));
+    let offered = surfaces(&segments[0]);
+    assert!(
+        !offered.iter().any(|s| s.contains(char::is_control)),
+        "{offered:?}"
+    );
+    assert!(offered.contains(&"漢字"), "{offered:?}");
+}
+
+#[test]
+fn saved_files_are_readable_by_the_user_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let history = dir.path().join("history.tsv");
+    let user_dict = dir.path().join("user-dict");
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&history)),
+    );
+    let modes = || {
+        [&history, &user_dict].map(|path| {
+            format!(
+                "{:o}",
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+            )
+        })
+    };
+    conv.register("てがみ", "letter");
+    conv.save().unwrap();
+    assert_eq!(modes(), ["600", "600"]);
+    for path in [&history, &user_dict] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    conv.register("gh", "GitHub");
+    conv.save().unwrap();
+    assert_eq!(modes(), ["600", "600"]);
 }
 
 #[test]
