@@ -34,9 +34,10 @@ impl UserDict {
             match line.trim_end() {
                 ARI => ari = true,
                 NASI => ari = false,
-                comment if comment.starts_with(';') => {}
-                entry => {
-                    let Some((key, words)) = entry.split_once(" /") else {
+                line => {
+                    let Some((key, words)) =
+                        line.split_once(" /").filter(|(k, _)| !k.contains(' '))
+                    else {
                         continue;
                     };
                     let table = if ari { &mut dict.ari } else { &mut dict.nasi };
