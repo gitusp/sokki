@@ -820,3 +820,93 @@ fn the_left_bunsetsu_reorders_a_tier_but_never_crosses_one() {
     assert_eq!(top(&conv, after_picture, "うり", None), "瓜");
     assert_eq!(top(&conv, after_picture, "うり", Some(1)), "売り");
 }
+
+#[test]
+fn a_registered_word_comes_before_every_word_skk_jisyo_lists() {
+    let conv = mini_converter();
+    conv.register("てがみ", "letter");
+    assert_eq!(
+        &listed(&conv, START, "てがみ", None)[..2],
+        ["letter", "手紙"]
+    );
+    let picture = conv.convert(&request("えを", START));
+    let after_picture = find(&picture[0], "絵を").as_left();
+    assert_eq!(top(&conv, after_picture, "てがみ", None), "letter");
+}
+
+#[test]
+fn registered_kana_is_a_word_too() {
+    let conv = mini_converter();
+    conv.register("かんじ", "カンジ");
+    assert_eq!(top(&conv, START, "かんじ", None), "カンジ");
+    conv.register("ぐぐ", "ググ");
+    assert_eq!(listed(&conv, START, "ぐぐ", None)[0], "ググ");
+}
+
+#[test]
+fn the_newest_registered_word_comes_first() {
+    let conv = mini_converter();
+    conv.register("かんじ", "寛治");
+    conv.register("かんじ", "カンジ");
+    assert_eq!(
+        &listed(&conv, START, "かんじ", None)[..2],
+        ["カンジ", "寛治"]
+    );
+    conv.register("かんじ", "寛治");
+    assert_eq!(
+        &listed(&conv, START, "かんじ", None)[..2],
+        ["寛治", "カンジ"]
+    );
+}
+
+#[test]
+fn a_word_learned_for_the_reading_comes_before_a_registered_one() {
+    let conv = mini_converter();
+    conv.register("かんじ", "カンジ");
+    choose(&conv, &mut Context::default(), "かんじ", None, "漢字");
+    assert_eq!(
+        &listed(&conv, START, "かんじ", None)[..2],
+        ["漢字", "カンジ"]
+    );
+    choose(&conv, &mut Context::default(), "かんじ", None, "カンジ");
+    assert_eq!(
+        &listed(&conv, START, "かんじ", None)[..2],
+        ["カンジ", "漢字"]
+    );
+}
+
+#[test]
+fn a_registered_word_is_not_a_word_with_okurigana() {
+    let conv = mini_converter();
+    conv.register("かく", "KAKU");
+    assert_eq!(top(&conv, START, "かく", None), "KAKU");
+    let with_okurigana = listed(&conv, START, "かく", Some(1));
+    assert_eq!(with_okurigana[0], "書く");
+    assert!(!with_okurigana.contains(&"KAKU".to_string()));
+}
+
+#[test]
+fn a_registered_abbrev_word_comes_first_until_another_is_learned() {
+    let conv = mini_converter();
+    conv.register("interface", "IF");
+    let abbrev = conv.convert_abbrev("interface", START);
+    assert_eq!(
+        surfaces(&abbrev),
+        [
+            "IF",
+            "インターフェース",
+            "インタフェース",
+            "界面",
+            "interface",
+            "ｉｎｔｅｒｆａｃｅ"
+        ]
+    );
+    conv.commit_abbrev(&mut Context::default(), "interface", &abbrev.candidates[3]);
+    let abbrev = conv.convert_abbrev("interface", START);
+    assert_eq!(&surfaces(&abbrev)[..2], ["界面", "IF"]);
+    conv.register("rust", "Rust");
+    assert_eq!(
+        surfaces(&conv.convert_abbrev("rust", START)),
+        ["Rust", "rust", "ｒｕｓｔ"]
+    );
+}
