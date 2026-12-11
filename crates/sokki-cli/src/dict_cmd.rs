@@ -65,7 +65,7 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
     let src = read_source(&dir, &skk)?;
     let out = paths.system_dict();
     std::fs::create_dir_all(&paths.data_dir).map_err(io_error(&paths.data_dir))?;
-    let tmp = out.with_extension("dict.tmp");
+    let tmp = out.with_extension(format!("dict.{}.tmp", std::process::id()));
     let write = || -> Result<dict::BuildStats, String> {
         let mut w = BufWriter::new(File::create(&tmp).map_err(io_error(&tmp))?);
         let stats = dict::build(&src, &mut w).map_err(|e| e.to_string())?;
@@ -109,7 +109,7 @@ fn fetch(url: &str, dir: &Path, name: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(io_error(dir))?;
     eprintln!("downloading {url}");
     let mut response = ureq::get(url).call().map_err(|e| format!("{url}: {e}"))?;
-    let part = dir.join(format!("{name}.part"));
+    let part = dir.join(format!("{name}.{}.part", std::process::id()));
     let mut file = File::create(&part).map_err(io_error(&part))?;
     std::io::copy(&mut response.body_mut().as_reader(), &mut file)
         .map_err(|e| format!("{url}: {e}"))?;
