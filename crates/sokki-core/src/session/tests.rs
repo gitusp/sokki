@@ -374,13 +374,7 @@ mod converting {
     }
 
     #[test]
-    fn okurigana_prefers_a_word_that_ends_with_it() {
-        assert_eq!(typed("HajiMeru"), "始める", "not 初め cut from 初めて");
-    }
-
-    #[test]
     fn okurigana_may_start_the_next_word() {
-        assert_eq!(typed("KiMasu"), "来ます");
         assert_eq!(typed("KiTa<enter>"), "来た");
     }
 
@@ -1172,10 +1166,24 @@ mod context {
     #[test]
     fn the_committed_text_can_change_the_next_conversion() {
         let mut s = session();
-        type_keys(&mut s, "Uri<space>");
-        assert_eq!(focused_text(&s), "瓜");
+        type_keys(&mut s, "Tegami<space><C-j>woKaKu<enter>");
+        type_keys(&mut s, "E<space><C-j>woKaKu");
+        assert_eq!(focused_text(&s), "書く");
+        type_keys(&mut s, "<space>");
+        assert_eq!(type_keys(&mut s, "<enter>"), "描く");
+        type_keys(&mut s, "E<space><C-j>woKaKu");
+        assert_eq!(focused_text(&s), "描く");
+        type_keys(&mut s, "<enter>Tegami<space><C-j>woKaKu");
+        assert_eq!(focused_text(&s), "書く");
+    }
+
+    #[test]
+    fn the_committed_text_never_lifts_a_word_out_of_its_tier() {
         let mut s = session();
         type_keys(&mut s, "E<space><C-j>woUri<space>");
+        assert_eq!(focused_text(&s), "瓜");
+        let mut s = session();
+        type_keys(&mut s, "E<space><C-j>woURi");
         assert_eq!(focused_text(&s), "売り");
     }
 

@@ -4,8 +4,7 @@ use std::io::Write;
 use regex::Regex;
 
 use super::{
-    ABBREV_LEN, BuildStats, DictError, ENTRY_LEN, HEADER_LEN, MAGIC, PosId, SECTIONS, Source,
-    VERSION,
+    BuildStats, DictError, ENTRY_LEN, HEADER_LEN, MAGIC, PosId, SECTIONS, SKK_LEN, Source, VERSION,
 };
 
 const UNKNOWN_POS: &str = "名詞,一般,*,*,*,*,*";
@@ -53,7 +52,7 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
     let matrix = parse_matrix(&src.connection_single_column, names.len())?;
     let boundary = boundary_table(&src.segmenter_def, &names)?;
     let penalties = penalty_table(&src.boundary_def, &names)?;
-    let abbrevs = parse_abbrevs(&src.skk_jisyo)?;
+    let skk = parse_okuri_nasi(&src.skk_jisyo)?;
 
     let mut words = parse_dictionaries(&src.dictionaries, names.len())?;
     words.sort_unstable_by(|a, b| {
@@ -86,7 +85,8 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
         readings += 1;
     }
     let index = index.into_inner().map_err(std::io::Error::other)?;
-    let (abbrev_index, abbrev_entries) = abbrev_index(&abbrevs, &mut surfaces)?;
+    let (skk_index, skk_entries) = skk_index(&skk, &mut surfaces)?;
+    let pos_names: String = names.iter().map(|name| format!("{name}\n")).collect();
 
     let sections: [&[u8]; SECTIONS] = [
         &index,
@@ -95,8 +95,9 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
         &matrix,
         &boundary,
         &penalties,
-        &abbrev_index,
-        &abbrev_entries,
+        &skk_index,
+        &skk_entries,
+        pos_names.as_bytes(),
     ];
     let mut header = Vec::with_capacity(HEADER_LEN);
     header.extend_from_slice(MAGIC);
@@ -119,18 +120,18 @@ pub fn build(src: &Source, out: &mut impl Write) -> Result<BuildStats, DictError
         entries: words.len(),
         readings,
         pos_ids: names.len(),
-        abbrev_keys: abbrevs.len(),
+        skk_keys: skk.len(),
     })
 }
 
-fn abbrev_index<'s>(
-    abbrevs: &'s [(String, Vec<String>)],
+fn skk_index<'s>(
+    skk: &'s [(String, Vec<String>)],
     surfaces: &mut Surfaces<'s>,
 ) -> Result<(Vec<u8>, Vec<u8>), DictError> {
     let mut index = fst::MapBuilder::memory();
     let mut records = Vec::new();
-    for (key, candidates) in abbrevs {
-        let first = (records.len() / ABBREV_LEN) as u64;
+    for (key, candidates) in skk {
+        let first = (records.len() / SKK_LEN) as u64;
         let count = u16::try_from(candidates.len())
             .map_err(|_| source_error(SKK_JISYO, 0, format!("too many candidates for {key}")))?;
         for candidate in candidates {
@@ -144,22 +145,25 @@ fn abbrev_index<'s>(
     Ok((index.into_inner().map_err(std::io::Error::other)?, records))
 }
 
-fn parse_abbrevs(text: &str) -> Result<Vec<(String, Vec<String>)>, DictError> {
+fn parse_okuri_nasi(text: &str) -> Result<Vec<(String, Vec<String>)>, DictError> {
     #[derive(serde::Deserialize)]
     struct Jisyo {
         okuri_nasi: BTreeMap<String, Vec<String>>,
     }
     let jisyo: Jisyo =
         serde_json::from_str(text).map_err(|e| source_error(SKK_JISYO, e.line(), e.to_string()))?;
-    let abbrev_key =
-        |key: &str| !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic() && b != b'#');
     Ok(jisyo
         .okuri_nasi
         .into_iter()
-        .filter(|(key, _)| abbrev_key(key))
-        .filter_map(|(key, mut candidates)| {
-            candidates.retain(|c| !c.is_empty() && !c.starts_with('('));
-            (!candidates.is_empty()).then_some((key, candidates))
+        .filter(|(key, _)| !key.is_empty() && !key.contains('#'))
+        .filter_map(|(key, candidates)| {
+            let mut kept: Vec<String> = Vec::new();
+            for c in candidates {
+                if !c.is_empty() && !c.starts_with('(') && !kept.contains(&c) {
+                    kept.push(c);
+                }
+            }
+            (!kept.is_empty()).then_some((key, kept))
         })
         .collect())
 }

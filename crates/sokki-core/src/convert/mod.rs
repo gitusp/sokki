@@ -1,6 +1,8 @@
+mod grammar;
 mod history;
 mod lattice;
-mod nbest;
+mod learn;
+mod rank;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
@@ -8,23 +10,26 @@ mod tests;
 
 pub use history::History;
 
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::dict::{PosId, SystemDict};
 use crate::kana::chars;
-use lattice::{Input, Lattice, Node, char_starts};
+use grammar::Grammar;
+use lattice::{End, Frame, INFINITE, Kana, Lattice, Node};
+use learn::{Lookup, Unit};
+use rank::{Filling, K_WORD, Tier};
+
+const UNKNOWN_COST: i32 = 10_000;
+const MAX_CANDIDATES: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub surface: String,
-    /// Left id of the first word, used to connect from the previous bunsetsu.
-    pub lid: PosId,
     /// Right id of the last word, used to connect to the next bunsetsu.
     pub rid: PosId,
-    /// Word costs plus the connections inside the bunsetsu, before learning discounts.
-    pub cost: i32,
 }
 
 /// One bunsetsu of a conversion. `start..end` are char offsets into the reading.
@@ -32,12 +37,11 @@ pub struct Candidate {
 pub struct Segment {
     pub start: usize,
     pub end: usize,
-    /// Best first, and never empty. The reading's plain hiragana and katakana appear here only
-    /// as the first candidate. In a segment that keeps okurigana or spans the whole reading,
-    /// they come first only when learned or when no other candidate exists.
+    /// Best first, never empty, and at most 50. The reading's plain hiragana and katakana appear
+    /// here only as the first candidate.
     pub candidates: Vec<Candidate>,
-    /// The reading in hiragana. It is the dictionary's word when there is one, and otherwise
-    /// takes the ids of the best path.
+    /// The reading in hiragana, with the right id of the best path that spells it, or else of
+    /// the best path.
     pub hiragana: Candidate,
     /// The reading in katakana, chosen the same way as `hiragana`.
     pub katakana: Candidate,
@@ -59,6 +63,13 @@ pub struct Context {
 }
 
 impl Context {
+    pub fn new(bunsetsu: &str, rid: PosId) -> Self {
+        Context {
+            bunsetsu: bunsetsu.to_string(),
+            rid,
+        }
+    }
+
     pub fn left(&self) -> Left<'_> {
         Left {
             text: &self.bunsetsu,
@@ -93,15 +104,48 @@ pub struct Request<'a> {
     pub left: Left<'a>,
 }
 
+/// One committed segment of a kana conversion.
+pub struct Committed<'a> {
+    pub reading: &'a str,
+    /// Char offset in `reading` where SKK okurigana starts, when it starts inside the segment.
+    pub okuri: Option<usize>,
+    pub candidate: &'a Candidate,
+}
+
 pub struct Converter {
     dict: SystemDict,
+    grammar: Grammar,
     history: Mutex<History>,
     history_path: Option<PathBuf>,
 }
 
+enum Plan {
+    Whole(Vec<Filling>),
+    Ends(Vec<usize>),
+}
+
 impl Converter {
-    pub fn new(dict: SystemDict, history: History, history_path: Option<PathBuf>) -> Self {
+    /// The bunsetsu of a format 1 history are learned again here, oldest first, each as a
+    /// commit of its own.
+    pub fn new(dict: SystemDict, mut history: History, history_path: Option<PathBuf>) -> Self {
+        let grammar = Grammar::new(&dict);
+        for legacy in history.take_legacy() {
+            let unit = Unit {
+                reading: &legacy.reading,
+                okuri: None,
+                surface: &legacy.surface,
+            };
+            learn::learn_commit(
+                &mut history,
+                &grammar,
+                &dict,
+                &legacy.prev,
+                &[unit],
+                legacy.stamp,
+            );
+        }
         Converter {
+            grammar,
             dict,
             history: Mutex::new(history),
             history_path,
@@ -117,109 +161,285 @@ impl Converter {
     }
 
     /// Segments `reading[from..]` into bunsetsu and ranks candidates for each one, using the
-    /// left context, the neighbouring bunsetsu, and the learning history.
+    /// left context and the learning history.
+    ///
+    /// A reading the user marked off whole is one bunsetsu when a word SKK-JISYO.L lists for it
+    /// is among its candidates. Its candidates go by tier: those words first, then the rest by
+    /// cost, then the kana typed. A bunsetsu in the middle of a sentence goes by cost alone.
     pub fn convert(&self, req: &Request) -> Vec<Segment> {
         let history = self.history();
-        let at = char_starts(req.reading);
+        self.solve(req, Some(&history))
+    }
+
+    fn solve(&self, req: &Request, history: Option<&History>) -> Vec<Segment> {
+        let reading = req.reading;
+        let at = char_starts(reading);
         let len = at.len() - 1;
-        if req.from >= len {
+        let from = req.from;
+        if from >= len {
             return Vec::new();
         }
-        let first_end = req.first_end.filter(|&e| e > req.from && e <= len);
-        let reading_ends_bunsetsu = req.okuri.is_none();
-        let solve = |okuri: Option<usize>| {
-            let input = Input {
-                reading: req.reading,
-                surface: req.reading,
-                from: req.from,
-                left_text: req.left.text,
-                ends_bunsetsu: reading_ends_bunsetsu,
-                okuri,
-            };
-            let lat = Lattice::build(&self.dict, &history, &input, |node| {
-                let crosses = |at: usize| node.start < at && at < node.end;
-                first_end.is_none_or(|e| !crosses(e))
-                    && okuri.is_none_or(|o| keeps_okuri(node, o, req.reading, &at))
-            });
-            let path = lat.best_path(&self.dict, req.left.rid)?;
-            Some((lat, path, okuri))
+        let sub = |x: usize, y: usize| &reading[at[x]..at[y]];
+        let first_end = req.first_end.filter(|&e| e > from && e <= len);
+        let okuri = req.okuri.filter(|&o| o < len);
+        let cut = first_end.filter(|&e| e < len);
+        let marked_whole = from == 0 && cut.is_none();
+        let reseg = history
+            .filter(|_| marked_whole && okuri.is_none() && first_end.is_none())
+            .and_then(|h| h.reseg(reading));
+        let one_unit = marked_whole
+            && (okuri.is_some() || first_end.is_some() || reseg.is_some_and(|r| r.len() == 1));
+        let lattice = self.lattice(req, &at, okuri, cut);
+
+        let listed = match okuri {
+            None if marked_whole => self.dict.skk_words(reading),
+            _ => Vec::new(),
         };
-        let okuri = req.okuri.filter(|&o| o > req.from && o < len);
-        let (lat, path, okuri) = solve(okuri)
-            .or_else(|| solve(None))
-            .expect("unknown nodes leave no position without a path");
-
-        let mut bunsetsu: Vec<Vec<usize>> = vec![Vec::new()];
-        for (i, &k) in path.iter().enumerate() {
-            let node = &lat.nodes[k];
-            let cut = i > 0
-                && match first_end {
-                    Some(e) if node.start <= e => node.start == e,
-                    _ => self.dict.is_boundary(lat.nodes[path[i - 1]].rid, node.lid),
+        let unit = |any_inside: bool| {
+            let mut fillings = lattice.fillings(0, len, any_inside);
+            if okuri.is_none() {
+                rank::add_unspelled_words(&mut fillings, &listed, reading, self.dict.unknown_id());
+            }
+            if let Some(history) = history {
+                let lookup = Lookup {
+                    history,
+                    grammar: &self.grammar,
+                    dict: &self.dict,
+                    reading,
+                    okuri,
+                    context: req.left.text,
+                    unit: true,
                 };
-            if cut {
-                bunsetsu.push(Vec::new());
+                lookup.apply(&mut fillings, self.dict.unknown_id());
             }
-            bunsetsu.last_mut().unwrap().push(k);
-        }
+            rank::order_unit(&mut fillings, &listed);
+            fillings
+        };
+        let path_ends = |path: &[usize]| -> Vec<usize> {
+            let mut ends = Vec::new();
+            for (i, &k) in path.iter().enumerate() {
+                let end = lattice.node(k).end;
+                let last = i + 1 == path.len() || lattice.boundary(k, path[i + 1]);
+                if last && first_end.is_none_or(|e| end >= e) {
+                    ends.push(end);
+                }
+            }
+            ends
+        };
 
-        let mut segments: Vec<Segment> = Vec::with_capacity(bunsetsu.len());
-        for (i, ks) in bunsetsu.iter().enumerate() {
-            let (start, end) = (lat.nodes[ks[0]].start, lat.nodes[*ks.last().unwrap()].end);
-            let left = match segments.last() {
-                Some(prev) => prev.candidates[0].as_left(),
-                None => req.left,
-            };
-            let whole_reading = start == 0 && end == len;
-            let span = nbest::Span {
-                start,
-                end,
-                left_rid: left.rid,
-                right_lid: bunsetsu.get(i + 1).map_or(0, |next| lat.nodes[next[0]].lid),
-                reject_inner_boundaries: !(i == 0 && first_end.is_some()),
-                ends_bunsetsu: end < len || reading_ends_bunsetsu,
-                whole_reading,
-            };
-            let mut candidates = nbest::candidates(&lat, &self.dict, &span);
-            let reading = &req.reading[at[start]..at[end]];
-            let [hiragana, katakana] = add_kana(&mut candidates, reading, self.dict.unknown_id());
-            if okuri.is_some_and(|o| start < o && o < end) || whole_reading {
-                candidates.sort_by_key(|c| {
-                    c.surface == hiragana.surface || c.surface == katakana.surface
-                });
+        let plan = match reseg {
+            Some(ends) if ends.len() > 1 => Plan::Ends(ends.to_vec()),
+            _ if !marked_whole => Plan::Ends(path_ends(&lattice.best_path().0)),
+            _ => {
+                let word_spans_reading = lattice.spans(0, len)
+                    || !listed.is_empty()
+                    || history.is_some_and(|h| !h.nasi(reading).is_empty());
+                let mut whole = unit(one_unit || word_spans_reading);
+                let has_word = whole.first().is_some_and(|f| f.tier <= Tier::WordInflected);
+                if !one_unit && word_spans_reading && !has_word {
+                    whole = unit(false);
+                }
+                if one_unit || has_word {
+                    Plan::Whole(whole)
+                } else {
+                    let mut split = lattice.best_path();
+                    if !split.0.windows(2).any(|w| lattice.boundary(w[0], w[1])) {
+                        split = lattice.best_split_path();
+                    }
+                    let whole_cost = whole
+                        .iter()
+                        .filter(|f| f.one_bunsetsu)
+                        .map(|f| f.unit_cost)
+                        .min()
+                        .unwrap_or(INFINITE);
+                    if !whole.is_empty() && whole_cost <= split.1 + K_WORD {
+                        Plan::Whole(whole)
+                    } else if split.0.is_empty() {
+                        Plan::Ends(path_ends(&lattice.best_path().0))
+                    } else {
+                        Plan::Ends(path_ends(&split.0))
+                    }
+                }
             }
-            rank(&mut candidates, &history, left.text, reading);
-            let mut rest = candidates.split_off(1);
-            rest.retain(|c| c.surface != hiragana.surface && c.surface != katakana.surface);
-            candidates.append(&mut rest);
-            segments.push(Segment {
-                start,
-                end,
-                candidates,
-                hiragana,
-                katakana,
-            });
+        };
+
+        let mut segments: Vec<(usize, usize, Vec<Filling>)> = Vec::new();
+        match plan {
+            Plan::Whole(fillings) => segments.push((0, len, fillings)),
+            Plan::Ends(ends) => {
+                let mut start = from;
+                let mut context = req.left.text.to_string();
+                for end in ends {
+                    let any_inside = reseg.is_some() || (first_end.is_some() && start == from);
+                    let mut fillings = lattice.fillings(start, end, any_inside);
+                    if let Some(history) = history {
+                        let lookup = Lookup {
+                            history,
+                            grammar: &self.grammar,
+                            dict: &self.dict,
+                            reading: sub(start, end),
+                            okuri: None,
+                            context: &context,
+                            unit: false,
+                        };
+                        lookup.apply(&mut fillings, self.dict.unknown_id());
+                        rank::sort(&mut fillings);
+                    }
+                    if let Some(f) = fillings.first() {
+                        context.clone_from(&f.surface);
+                    }
+                    segments.push((start, end, fillings));
+                    start = end;
+                }
+            }
         }
         segments
+            .into_iter()
+            .map(|(start, end, fillings)| self.segment(start, end, sub(start, end), fillings))
+            .collect()
+    }
+
+    fn lattice<'a>(
+        &'a self,
+        req: &Request<'a>,
+        at: &[usize],
+        okuri: Option<usize>,
+        cut: Option<usize>,
+    ) -> Lattice<'a> {
+        let reading = req.reading;
+        let len = at.len() - 1;
+        let sub = |x: usize, y: usize| &reading[at[x]..at[y]];
+        let char_at = |byte: usize| at.binary_search(&byte).ok();
+        let crosses_cut = |x: usize, y: usize| cut.is_some_and(|c| x < c && c < y);
+        let keeps_okuri = |x: usize, y: usize, surface: &str, lid: PosId| match okuri {
+            None => true,
+            Some(k) if y <= k => true,
+            Some(k) if x >= k => surface == sub(x, y) && self.grammar.okuri(lid),
+            Some(k) => surface.len() > sub(k, y).len() && surface.ends_with(sub(k, y)),
+        };
+        let mut nodes: Vec<Node<'a>> = Vec::new();
+        for x in req.from..len {
+            let first = nodes.len();
+            self.dict.for_each_prefix(&reading[at[x]..], |bytes, e| {
+                let Some(y) = char_at(at[x] + bytes) else {
+                    return;
+                };
+                if !crosses_cut(x, y) && keeps_okuri(x, y, e.surface, e.lid) {
+                    nodes.push(word(x, y, e.lid, e.rid, e.cost.into(), e.surface));
+                }
+            });
+            if let Some(k) = okuri.filter(|_| !crosses_cut(x, len)) {
+                let mut open: Vec<Node<'a>> = Vec::new();
+                let mut index: HashMap<(&'a str, PosId), usize> = HashMap::new();
+                let mut put = |surface: &'a str, lid: PosId, rid: PosId, cost: i32| {
+                    let node = Node {
+                        runs_on: true,
+                        ..word(x, len, lid, rid, cost, surface)
+                    };
+                    match index.get(&(surface, lid)) {
+                        Some(&i) if cost < open[i].cost => open[i] = node,
+                        Some(_) => {}
+                        None => {
+                            index.insert((surface, lid), open.len());
+                            open.push(node);
+                        }
+                    }
+                };
+                if x >= k {
+                    let kana = sub(x, len);
+                    self.grammar
+                        .for_each_ending(kana, |lid, rid, cost| put(kana, lid, rid, cost));
+                } else {
+                    self.dict.for_each_extension(sub(x, len), 3, |rest, e| {
+                        let Some(surface) = e.surface.strip_suffix(rest) else {
+                            return;
+                        };
+                        if !surface.is_empty() && keeps_okuri(x, len, surface, e.lid) {
+                            put(surface, e.lid, e.rid, e.cost.into());
+                        }
+                    });
+                }
+                nodes.append(&mut open);
+            }
+            let unknown = self.dict.unknown_id();
+            nodes.push(word(
+                x,
+                x + 1,
+                unknown,
+                unknown,
+                UNKNOWN_COST,
+                sub(x, x + 1),
+            ));
+            for node in &mut nodes[first..] {
+                node.kana = Kana::of(node.surface, sub(node.start, node.end));
+            }
+        }
+        let frame = Frame {
+            from: req.from,
+            len,
+            left: req.left.rid,
+            end: if okuri.is_some() {
+                End::Okurigana
+            } else {
+                End::Bunsetsu
+            },
+            cut,
+            stem_end: okuri.unwrap_or(len),
+        };
+        Lattice::new(&self.dict, &self.grammar, frame, nodes)
+    }
+
+    fn segment(&self, start: usize, end: usize, reading: &str, fillings: Vec<Filling>) -> Segment {
+        let katakana = chars::hira_to_kata(reading);
+        let best_rid = fillings.first().map_or(self.dict.unknown_id(), |f| f.rid);
+        let form = |surface: &str| Candidate {
+            surface: surface.to_string(),
+            rid: fillings
+                .iter()
+                .find(|f| f.surface == surface)
+                .map_or(best_rid, |f| f.rid),
+        };
+        let (hiragana, katakana) = (form(reading), form(&katakana));
+        let mut candidates: Vec<Candidate> = fillings
+            .into_iter()
+            .enumerate()
+            .filter(|(i, f)| {
+                *i == 0 || (f.surface != hiragana.surface && f.surface != katakana.surface)
+            })
+            .take(MAX_CANDIDATES)
+            .map(|(_, f)| Candidate {
+                surface: f.surface,
+                rid: f.rid,
+            })
+            .collect();
+        if candidates.is_empty() {
+            candidates.push(hiragana.clone());
+        }
+        Segment {
+            start,
+            end,
+            candidates,
+            hiragana,
+            katakana,
+        }
     }
 
     /// Converts an abbrev `text` as one bunsetsu. The candidates are SKK-JISYO.L's words for
-    /// `text`, then for `text` in lowercase, then `text` as typed and in full width, ranked by
-    /// the learning history after `left`.
+    /// `text`, then for `text` in lowercase, then `text` as typed and in full width. A word
+    /// committed for `text` comes first: one committed after the bunsetsu `left` first, then the
+    /// newest.
     pub fn convert_abbrev(&self, text: &str, left: Left) -> Segment {
         let lower = text.to_ascii_lowercase();
         let full: String = text.chars().map(chars::to_zenkaku_ascii).collect();
-        let mut surfaces = self.dict.abbrev(text);
+        let mut surfaces = self.dict.skk_words(text);
         if lower != text {
-            surfaces.extend(self.dict.abbrev(&lower));
+            surfaces.extend(self.dict.skk_words(&lower));
         }
         surfaces.extend([text, full.as_str()]);
         let unknown = self.dict.unknown_id();
         let candidate = |surface: &str| Candidate {
             surface: surface.to_string(),
-            lid: unknown,
             rid: unknown,
-            cost: 0,
         };
         let mut candidates: Vec<Candidate> = Vec::new();
         for surface in surfaces {
@@ -227,7 +447,10 @@ impl Converter {
                 candidates.push(candidate(surface));
             }
         }
-        rank(&mut candidates, &self.history(), left.text, text);
+        let history = self.history();
+        candidates.sort_by_cached_key(|c| {
+            Reverse(learn::abbrev_rank(&history, text, &c.surface, left.text))
+        });
         Segment {
             start: 0,
             end: text.chars().count(),
@@ -237,15 +460,65 @@ impl Converter {
         }
     }
 
-    /// Learns the chosen candidates and advances `ctx` past them. Each pair is a segment's
-    /// reading and the candidate the user committed for it.
-    pub fn commit(&self, ctx: &mut Context, chosen: &[(&str, &Candidate)]) {
+    /// Learns the committed segments of a kana conversion and advances `ctx` past them. When no
+    /// segment has okurigana and the bunsetsu ends are not the ones the converter gives with
+    /// no learning, the reading comes back with these ends next time.
+    pub fn commit(&self, ctx: &mut Context, segments: &[Committed]) {
+        let Some(last) = segments.last() else {
+            return;
+        };
         let mut history = self.history();
-        for (reading, candidate) in chosen {
-            history.record(&ctx.bunsetsu, reading, candidate);
-            ctx.bunsetsu.clone_from(&candidate.surface);
-            ctx.rid = candidate.rid;
+        let stamp = history.next_stamp();
+        let units: Vec<Unit> = segments
+            .iter()
+            .map(|s| Unit {
+                reading: s.reading,
+                okuri: s.okuri,
+                surface: &s.candidate.surface,
+            })
+            .collect();
+        learn::learn_commit(
+            &mut history,
+            &self.grammar,
+            &self.dict,
+            &ctx.bunsetsu,
+            &units,
+            stamp,
+        );
+        if segments.iter().all(|s| s.okuri.is_none()) {
+            let reading: String = segments.iter().map(|s| s.reading).collect();
+            let ends: Vec<usize> = segments
+                .iter()
+                .scan(0, |end, s| {
+                    *end += s.reading.chars().count();
+                    Some(*end)
+                })
+                .collect();
+            let plain = self.solve(
+                &Request {
+                    reading: &reading,
+                    from: 0,
+                    first_end: None,
+                    okuri: None,
+                    left: ctx.left(),
+                },
+                None,
+            );
+            let moved = plain.iter().map(|s| s.end).ne(ends.iter().copied());
+            history.set_reseg(&reading, moved.then_some(ends), stamp);
         }
+        ctx.bunsetsu.clone_from(&last.candidate.surface);
+        ctx.rid = last.candidate.rid;
+    }
+
+    /// Learns the candidate committed for an abbrev `text` and advances `ctx` past it. SKK keeps
+    /// abbrev as okuri-nasi, keyed by the text.
+    pub fn commit_abbrev(&self, ctx: &mut Context, text: &str, chosen: &Candidate) {
+        let mut history = self.history();
+        let stamp = history.next_stamp();
+        history.put_nasi(text, &chosen.surface, &ctx.bunsetsu, stamp);
+        ctx.bunsetsu.clone_from(&chosen.surface);
+        ctx.rid = chosen.rid;
     }
 
     /// Advances `ctx` past text the user typed without converting, such as kana or ASCII.
@@ -259,42 +532,51 @@ impl Converter {
             return;
         }
         let reading = chars::kata_to_hira(text);
+        let at = char_starts(&reading);
         let text_at = char_starts(text);
-        let input = Input {
-            reading: &reading,
-            surface: text,
-            from: 0,
-            left_text: &ctx.bunsetsu,
-            ends_bunsetsu: true,
-            okuri: None,
-        };
-        let history = self.history();
-        let lat = Lattice::build(&self.dict, &history, &input, |node| {
-            node.surface == text[text_at[node.start]..text_at[node.end]]
-        });
-        let path = lat
-            .best_path(&self.dict, ctx.rid)
-            .expect("unknown nodes leave no position without a path");
-        let nodes = &lat.nodes;
-        let mut joins =
-            !ctx.bunsetsu.is_empty() && !self.dict.is_boundary(ctx.rid, nodes[path[0]].lid);
-        let mut last_start = 0;
-        for pair in path.windows(2) {
-            if self
-                .dict
-                .is_boundary(nodes[pair[0]].rid, nodes[pair[1]].lid)
-            {
-                joins = false;
-                last_start = nodes[pair[1]].start;
+        let len = at.len() - 1;
+        let mut nodes: Vec<Node> = Vec::new();
+        for x in 0..len {
+            let first = nodes.len();
+            self.dict.for_each_prefix(&reading[at[x]..], |bytes, e| {
+                let Ok(y) = at.binary_search(&(at[x] + bytes)) else {
+                    return;
+                };
+                if e.surface == &text[text_at[x]..text_at[y]] {
+                    nodes.push(word(x, y, e.lid, e.rid, e.cost.into(), e.surface));
+                }
+            });
+            if nodes.len() == first {
+                let unknown = self.dict.unknown_id();
+                let surface = &text[text_at[x]..text_at[x + 1]];
+                nodes.push(word(x, x + 1, unknown, unknown, UNKNOWN_COST, surface));
             }
         }
-        let rid = nodes[*path.last().unwrap()].rid;
+        let frame = Frame {
+            from: 0,
+            len,
+            left: ctx.rid,
+            end: End::Bunsetsu,
+            cut: None,
+            stem_end: len,
+        };
+        let lattice = Lattice::new(&self.dict, &self.grammar, frame, nodes);
+        let (path, _) = lattice.best_path();
+        let first = lattice.node(path[0]);
+        let mut joins = !ctx.bunsetsu.is_empty() && !self.dict.is_boundary(ctx.rid, first.lid);
+        let mut last_start = 0;
+        for pair in path.windows(2) {
+            if lattice.boundary(pair[0], pair[1]) {
+                joins = false;
+                last_start = lattice.node(pair[1]).start;
+            }
+        }
         if joins {
             ctx.bunsetsu.push_str(text);
         } else {
             ctx.bunsetsu = text[text_at[last_start]..].to_string();
         }
-        ctx.rid = rid;
+        ctx.rid = lattice.node(*path.last().unwrap()).rid;
     }
 
     pub fn save_history(&self) -> std::io::Result<()> {
@@ -305,54 +587,22 @@ impl Converter {
     }
 }
 
-fn rank(candidates: &mut [Candidate], history: &History, left: &str, reading: &str) {
-    candidates.sort_by_cached_key(|c| {
-        match (
-            history.bigram_used(left, reading, &c.surface),
-            history.unigram_used(reading, &c.surface),
-        ) {
-            (Some(used), _) => (0, Reverse(used)),
-            (None, Some(used)) => (1, Reverse(used)),
-            (None, None) => (2, Reverse(0)),
-        }
-    });
-}
-
-fn keeps_okuri(node: &Node, okuri: usize, reading: &str, at: &[usize]) -> bool {
-    match node.end.cmp(&okuri) {
-        Ordering::Less => true,
-        Ordering::Equal => ends_like_skk_stem(&node.surface),
-        Ordering::Greater => {
-            let covered = &reading[at[node.start.max(okuri)]..at[node.end]];
-            node.surface.ends_with(covered)
-        }
+fn word(start: usize, end: usize, lid: PosId, rid: PosId, cost: i32, surface: &str) -> Node<'_> {
+    Node {
+        start,
+        end,
+        lid,
+        rid,
+        cost,
+        surface,
+        runs_on: false,
+        kana: None,
     }
 }
 
-fn ends_like_skk_stem(surface: &str) -> bool {
-    !surface.ends_with(chars::is_kana)
-}
-
-/// Adds the reading's hiragana and katakana to `candidates` when they are missing, and returns
-/// both forms.
-fn add_kana(candidates: &mut Vec<Candidate>, reading: &str, unknown_id: PosId) -> [Candidate; 2] {
-    let template = candidates.first().cloned().unwrap_or(Candidate {
-        surface: String::new(),
-        lid: unknown_id,
-        rid: unknown_id,
-        cost: 0,
-    });
-    [reading.to_string(), chars::hira_to_kata(reading)].map(|surface| {
-        match candidates.iter().find(|c| c.surface == surface) {
-            Some(found) => found.clone(),
-            None => {
-                let form = Candidate {
-                    surface,
-                    ..template.clone()
-                };
-                candidates.push(form.clone());
-                form
-            }
-        }
-    })
+pub(crate) fn char_starts(s: &str) -> Vec<usize> {
+    s.char_indices()
+        .map(|(b, _)| b)
+        .chain(std::iter::once(s.len()))
+        .collect()
 }

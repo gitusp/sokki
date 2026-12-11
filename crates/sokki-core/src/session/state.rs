@@ -1,4 +1,4 @@
-use crate::convert::{Candidate, Context, Request, Segment};
+use crate::convert::{Candidate, Committed, Context, Request, Segment};
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
 use crate::keymap::{self, Action, CandidateLabels};
@@ -533,14 +533,32 @@ impl<'a> Step<'a> {
     }
 
     fn commit_conversion(&mut self, v: &Converting) {
-        let chosen: Vec<(&str, &Candidate)> = v
-            .segments
-            .iter()
-            .map(|s| (v.segment_reading(&s.segment), s.candidate()))
-            .collect();
-        self.engine.converter.commit(self.context, &chosen);
-        for (_, candidate) in chosen {
-            self.out.commit.push_str(&candidate.surface);
+        let converter = &self.engine.converter;
+        match v.source {
+            Source::Kana { okuri } => {
+                let chosen: Vec<Committed> = v
+                    .segments
+                    .iter()
+                    .map(|s| {
+                        let (start, end) = (s.segment.start, s.segment.end);
+                        Committed {
+                            reading: v.segment_reading(&s.segment),
+                            okuri: okuri
+                                .filter(|&at| start < at && at < end)
+                                .map(|at| at - start),
+                            candidate: s.candidate(),
+                        }
+                    })
+                    .collect();
+                converter.commit(self.context, &chosen);
+            }
+            Source::Abbrev => {
+                let chosen = v.segments[0].candidate();
+                converter.commit_abbrev(self.context, &v.reading, chosen);
+            }
+        }
+        for s in &v.segments {
+            self.out.commit.push_str(&s.candidate().surface);
         }
         if let Some(t) = v.trigger {
             let trigger = self.form().convert(&t.to_string());

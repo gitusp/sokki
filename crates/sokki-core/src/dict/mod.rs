@@ -25,16 +25,17 @@ pub type PosId = u16;
 // matrix:    i16 connection costs, rid-major
 // boundary:  one bit per (rid, lid), rid-major, set when segmenter.def puts a boundary there
 // penalties: (prefix u16, suffix u16) per POS id, from boundary.def
-// abbrev index: fst::Map from an SKK-JISYO.L key to (first << 16 | count) into the abbrev
-//               entries
-// abbrev entries: ABBREV_LEN-byte records (surface offset u32, surface length u32), one per
-//                 candidate, in SKK-JISYO.L's order. The surfaces are in the surfaces section.
+// skk index: fst::Map from an SKK-JISYO.L okuri_nasi key to (first << 16 | count) into the
+//            skk entries
+// skk entries: SKK_LEN-byte records (surface offset u32, surface length u32), one per
+//              candidate, in SKK-JISYO.L's order. The surfaces are in the surfaces section.
+// pos names: the id.def name of each POS id, in id order, each ended by a newline
 const MAGIC: &[u8; 8] = b"SOKKIDIC";
-const VERSION: u32 = 4;
-const SECTIONS: usize = 8;
+const VERSION: u32 = 5;
+const SECTIONS: usize = 9;
 const HEADER_LEN: usize = 24 + SECTIONS * 16;
 const ENTRY_LEN: usize = 12;
-const ABBREV_LEN: usize = 8;
+const SKK_LEN: usize = 8;
 
 #[derive(Clone, Copy)]
 enum Section {
@@ -44,16 +45,18 @@ enum Section {
     Matrix,
     Boundary,
     Penalties,
-    AbbrevIndex,
-    AbbrevEntries,
+    SkkIndex,
+    SkkEntries,
+    PosNames,
 }
 
 /// The compiled system dictionary (`system.dict`), memory-mapped.
 pub struct SystemDict {
     bytes: Arc<Bytes>,
     index: fst::raw::Fst<SectionBytes>,
-    abbrev_index: fst::raw::Fst<SectionBytes>,
-    abbrev_entries: Range<usize>,
+    skk_index: fst::raw::Fst<SectionBytes>,
+    skk_entries: Range<usize>,
+    pos_names: Vec<Range<usize>>,
     entries: Range<usize>,
     surfaces: Range<usize>,
     matrix: Range<usize>,
@@ -105,9 +108,9 @@ pub struct Source {
     pub dictionaries: Vec<String>,
     pub segmenter_def: String,
     pub boundary_def: String,
-    /// SKK-JISYO.L in the JSON form of skk-dev/dict. Abbrev keeps its `okuri_nasi` entries
-    /// whose key is printable ASCII without `#`, which marks a number template, and drops
-    /// candidates that start with `(`, which are Lisp.
+    /// SKK-JISYO.L in the JSON form of skk-dev/dict. The dictionary keeps its `okuri_nasi`
+    /// entries whose key has no `#`, which marks a number template, and drops candidates that
+    /// are empty or start with `(`, which are Lisp.
     pub skk_jisyo: String,
 }
 
@@ -116,7 +119,7 @@ pub struct BuildStats {
     pub entries: usize,
     pub readings: usize,
     pub pos_ids: usize,
-    pub abbrev_keys: usize,
+    pub skk_keys: usize,
 }
 
 enum Bytes {
@@ -207,6 +210,23 @@ fn for_each_key_prefix(
     }
 }
 
+fn name_ranges(b: &[u8], names: Range<usize>) -> Result<Vec<Range<usize>>, DictError> {
+    let mut ranges = Vec::new();
+    let mut start = names.start;
+    for (i, &byte) in b[names.clone()].iter().enumerate() {
+        if byte == b'\n' {
+            let end = names.start + i;
+            std::str::from_utf8(&b[start..end]).map_err(|_| DictError::BadFormat)?;
+            ranges.push(start..end);
+            start = end + 1;
+        }
+    }
+    if start != names.end {
+        return Err(DictError::BadFormat);
+    }
+    Ok(ranges)
+}
+
 impl SystemDict {
     pub fn open(path: &Path) -> Result<Self, DictError> {
         let file = std::fs::File::open(path)?;
@@ -247,8 +267,9 @@ impl SystemDict {
         let matrix = section(Section::Matrix)?;
         let boundary = section(Section::Boundary)?;
         let penalties = section(Section::Penalties)?;
-        let abbrev_index = section(Section::AbbrevIndex)?;
-        let abbrev_entries = section(Section::AbbrevEntries)?;
+        let skk_index = section(Section::SkkIndex)?;
+        let skk_entries = section(Section::SkkEntries)?;
+        let pos_names = name_ranges(b, section(Section::PosNames)?)?;
         let cells = pos_count * pos_count;
         if pos_count == 0
             || pos_count > usize::from(PosId::MAX)
@@ -257,7 +278,8 @@ impl SystemDict {
             || matrix.len() != cells * 2
             || boundary.len() != cells.div_ceil(8)
             || penalties.len() != pos_count * 4
-            || abbrev_entries.len() % ABBREV_LEN != 0
+            || skk_entries.len() % SKK_LEN != 0
+            || pos_names.len() != pos_count
         {
             return Err(DictError::BadFormat);
         }
@@ -270,12 +292,13 @@ impl SystemDict {
             .map_err(|_| DictError::BadFormat)
         };
         let index = fst(index)?;
-        let abbrev_index = fst(abbrev_index)?;
+        let skk_index = fst(skk_index)?;
         Ok(SystemDict {
             bytes,
             index,
-            abbrev_index,
-            abbrev_entries,
+            skk_index,
+            skk_entries,
+            pos_names,
             entries,
             surfaces,
             matrix,
@@ -325,15 +348,15 @@ impl SystemDict {
         }
     }
 
-    /// The SKK-JISYO.L candidates for the abbrev key `key`, in the dictionary's order. Empty
-    /// when no key equals `key`.
-    pub fn abbrev(&self, key: &str) -> Vec<&str> {
-        let Some(packed) = self.abbrev_index.get(key) else {
+    /// SKK-JISYO.L's `okuri_nasi` candidates for `key`, a reading in hiragana or an abbrev
+    /// text, in the dictionary's order. Empty when no key equals `key`.
+    pub fn skk_words(&self, key: &str) -> Vec<&str> {
+        let Some(packed) = self.skk_index.get(key) else {
             return Vec::new();
         };
-        let records = &self.data()[self.abbrev_entries.clone()];
+        let records = &self.data()[self.skk_entries.clone()];
         run(packed.value())
-            .filter_map(|i| records.get(i * ABBREV_LEN..(i + 1) * ABBREV_LEN))
+            .filter_map(|i| records.get(i * SKK_LEN..(i + 1) * SKK_LEN))
             .filter_map(|rec| self.surface(u32_at(rec, 0) as usize, u32_at(rec, 4) as usize))
             .collect()
     }
@@ -385,6 +408,16 @@ impl SystemDict {
     /// `boundary.def` SUFFIX penalty for a bunsetsu that ends with `rid`.
     pub fn suffix_penalty(&self, rid: PosId) -> i32 {
         u16_at(self.data(), self.penalties.start + self.id(rid) * 4 + 2).into()
+    }
+
+    /// The `id.def` name of `id`, as `動詞,自立,*,*,五段・カ行イ音便,連用タ接続,*`.
+    pub fn pos_name(&self, id: PosId) -> &str {
+        let range = self.pos_names[self.id(id)].clone();
+        std::str::from_utf8(&self.data()[range]).unwrap_or_default()
+    }
+
+    pub fn pos_count(&self) -> usize {
+        self.pos_count
     }
 
     /// The POS id given to characters no entry covers: Mozc's generic noun.

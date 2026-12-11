@@ -1,217 +1,393 @@
-use std::borrow::Cow;
+use std::collections::HashMap;
 
-use super::history::History;
-use crate::dict::{Entry, PosId, SystemDict};
+use super::grammar::{Grammar, is_hiragana};
+use super::rank::{Filling, Tier};
+use crate::dict::{PosId, SystemDict};
+use crate::kana::chars;
 
-const UNKNOWN_COST: i32 = 20_000;
-const UNIGRAM_DISCOUNT: i32 = 3_000;
-const BIGRAM_DISCOUNT: i32 = 3_000;
-/// Mozc splits an inflected word right after the kana it inflects with, as 重かっ, so one char
-/// covers it.
-const MAX_OVERHANG: usize = 1;
+pub(crate) const INFINITE: i32 = i32::MAX / 4;
+const NONE: usize = usize::MAX;
+const BEAM: usize = 40;
+const MAX_FILLINGS: usize = 400;
 
-pub(crate) const INFINITE: i32 = i32::MAX / 2;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kana {
+    Hiragana,
+    Katakana,
+}
 
-#[derive(Clone, Debug)]
+impl Kana {
+    pub fn of(surface: &str, reading: &str) -> Option<Kana> {
+        if surface == reading {
+            Some(Kana::Hiragana)
+        } else if surface == chars::hira_to_kata(reading) {
+            Some(Kana::Katakana)
+        } else {
+            None
+        }
+    }
+
+    /// Words that are all the kana typed are katakana when any of them is.
+    fn of_words(words: impl IntoIterator<Item = Option<Kana>>) -> Option<Kana> {
+        let mut all = None;
+        for kana in words {
+            all = match (all, kana?) {
+                (Some(Kana::Katakana), _) | (_, Kana::Katakana) => Some(Kana::Katakana),
+                _ => Some(Kana::Hiragana),
+            };
+        }
+        all
+    }
+}
+
 pub(crate) struct Node<'a> {
     pub start: usize,
     pub end: usize,
     pub lid: PosId,
     pub rid: PosId,
     pub cost: i32,
-    pub base_cost: i32,
-    pub surface: Cow<'a, str>,
+    pub surface: &'a str,
+    pub runs_on: bool,
+    pub kana: Option<Kana>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    Bunsetsu,
+    Okurigana,
+}
+
+pub(crate) struct Frame {
+    pub from: usize,
+    pub len: usize,
+    pub left: PosId,
+    pub end: End,
+    pub cut: Option<usize>,
+    pub stem_end: usize,
+}
+
+struct Partial {
+    parent: usize,
+    node: usize,
+    cost: i32,
+    stem_words: usize,
 }
 
 pub(crate) struct Lattice<'a> {
-    pub nodes: Vec<Node<'a>>,
-    pub ending_at: Vec<Vec<usize>>,
-    pub from: usize,
-    pub len: usize,
-}
-
-pub(crate) struct Input<'a> {
-    pub reading: &'a str,
-    pub surface: &'a str,
-    pub from: usize,
-    pub left_text: &'a str,
-    pub ends_bunsetsu: bool,
-    pub okuri: Option<usize>,
-}
-
-pub(crate) fn char_starts(s: &str) -> Vec<usize> {
-    s.char_indices()
-        .map(|(b, _)| b)
-        .chain(std::iter::once(s.len()))
-        .collect()
-}
-
-/// The char offset of each byte offset in `at`, the output of `char_starts`.
-fn char_of_byte(at: &[usize]) -> Vec<usize> {
-    let mut chars = vec![usize::MAX; at.last().map_or(0, |&len| len + 1)];
-    for (c, &b) in at.iter().enumerate() {
-        chars[b] = c;
-    }
-    chars
-}
-
-impl<'a> Node<'a> {
-    fn word(start: usize, end: usize, e: Entry<'a>) -> Self {
-        let cost = i32::from(e.cost);
-        Node {
-            start,
-            end,
-            lid: e.lid,
-            rid: e.rid,
-            cost,
-            base_cost: cost,
-            surface: Cow::Borrowed(e.surface),
-        }
-    }
-
-    /// A one-char node for a char that starts no dictionary word, so that a path always exists.
-    fn unknown(dict: &SystemDict, start: usize, surface: &'a str) -> Self {
-        let id = dict.unknown_id();
-        Node {
-            start,
-            end: start + 1,
-            lid: id,
-            rid: id,
-            cost: UNKNOWN_COST,
-            base_cost: UNKNOWN_COST,
-            surface: Cow::Borrowed(surface),
-        }
-    }
+    dict: &'a SystemDict,
+    grammar: &'a Grammar,
+    frame: Frame,
+    nodes: Vec<Node<'a>>,
+    starts: Vec<Vec<usize>>,
+    ends: Vec<Vec<usize>>,
+    fwd: Vec<i32>,
+    bwd: Vec<i32>,
+    back: Vec<usize>,
+    next: Vec<usize>,
 }
 
 impl<'a> Lattice<'a> {
-    pub fn build(
+    pub fn new(
         dict: &'a SystemDict,
-        history: &History,
-        input: &Input<'a>,
-        keep: impl Fn(&Node) -> bool,
+        grammar: &'a Grammar,
+        frame: Frame,
+        nodes: Vec<Node<'a>>,
     ) -> Self {
-        let reading = input.reading;
-        let at = char_starts(reading);
-        let surface_at = char_starts(input.surface);
-        let len = at.len() - 1;
-        debug_assert_eq!(surface_at.len(), at.len());
-        let char_of_byte = char_of_byte(&at);
-
-        let mut nodes = Vec::new();
-        let push = |node: Node<'a>, nodes: &mut Vec<Node<'a>>| {
-            if keep(&node) {
-                nodes.push(node);
-            }
+        let mut starts = vec![Vec::new(); frame.len + 1];
+        let mut ends = vec![Vec::new(); frame.len + 1];
+        for (k, node) in nodes.iter().enumerate() {
+            starts[node.start].push(k);
+            ends[node.end].push(k);
+        }
+        let m = nodes.len();
+        let mut lattice = Lattice {
+            dict,
+            grammar,
+            frame,
+            nodes,
+            starts,
+            ends,
+            fwd: vec![INFINITE; m],
+            bwd: vec![INFINITE; m],
+            back: vec![NONE; m],
+            next: vec![NONE; m],
         };
-        for start in input.from..len {
-            let first = nodes.len();
-            dict.for_each_prefix(&reading[at[start]..], |bytes, e| {
-                let end = char_of_byte[at[start] + bytes];
-                push(Node::word(start, end, e), &mut nodes);
-            });
-            let uncut_word_crosses_okuri =
-                |o: usize| start < o && nodes[first..].iter().any(|node| node.end == len);
-            if input.okuri.is_some_and(|o| !uncut_word_crosses_okuri(o)) {
-                dict.for_each_extension(&reading[at[start]..], MAX_OVERHANG, |rest, e| {
-                    if let Some(surface) = e.surface.strip_suffix(rest) {
-                        let node = Node {
-                            surface: Cow::Borrowed(surface),
-                            ..Node::word(start, len, e)
-                        };
-                        push(node, &mut nodes);
-                    }
-                });
-            }
-            let last = len.min(start + history.max_reading_chars());
-            for end in start + 1..=last {
-                let span = &reading[at[start]..at[end]];
-                for u in history.unigrams(span) {
-                    let mut cost = u.cost - UNIGRAM_DISCOUNT;
-                    if start == input.from
-                        && history
-                            .bigram_used(input.left_text, span, &u.surface)
-                            .is_some()
-                    {
-                        cost -= BIGRAM_DISCOUNT;
-                    }
-                    let node = Node {
-                        start,
-                        end,
-                        lid: u.lid,
-                        rid: u.rid,
-                        cost,
-                        base_cost: u.cost,
-                        surface: Cow::Owned(u.surface.clone()),
-                    };
-                    push(node, &mut nodes);
+        lattice.forward();
+        lattice.backward();
+        lattice
+    }
+
+    pub fn node(&self, k: usize) -> &Node<'a> {
+        &self.nodes[k]
+    }
+
+    pub fn spans(&self, s: usize, e: usize) -> bool {
+        self.starts[s].iter().any(|&k| self.nodes[k].end == e)
+    }
+
+    fn left_cost(&self, lid: PosId) -> i32 {
+        self.dict.connection(self.frame.left, lid) + self.dict.prefix_penalty(lid)
+    }
+
+    fn right_cost(&self, node: &Node) -> i32 {
+        match self.frame.end {
+            End::Okurigana if node.runs_on => 0,
+            End::Okurigana => self.grammar.follow(node.rid),
+            End::Bunsetsu => self.dict.connection(node.rid, 0) + self.dict.suffix_penalty(node.rid),
+        }
+    }
+
+    fn forward(&mut self) {
+        for pos in self.frame.from..self.frame.len {
+            let mut best_by_rid = Cheapest::default();
+            for &p in &self.ends[pos] {
+                if self.fwd[p] < INFINITE {
+                    best_by_rid.offer(self.nodes[p].rid, self.fwd[p], p);
                 }
             }
-            if nodes.len() == first {
-                let surface = &input.surface[surface_at[start]..surface_at[start + 1]];
-                push(Node::unknown(dict, start, surface), &mut nodes);
+            let mut by_lid: HashMap<PosId, (i32, usize)> = HashMap::new();
+            for &q in &self.starts[pos] {
+                let lid = self.nodes[q].lid;
+                let (cost, back) = if pos == self.frame.from {
+                    (self.left_cost(lid), NONE)
+                } else {
+                    *by_lid.entry(lid).or_insert_with(|| {
+                        best_by_rid.cheapest(|rid| self.dict.connection(rid, lid))
+                    })
+                };
+                self.back[q] = back;
+                self.fwd[q] = if cost >= INFINITE {
+                    INFINITE
+                } else {
+                    cost + self.nodes[q].cost
+                };
             }
-        }
-
-        // As Mozc's ApplyPrefixSuffixPenalty: the input should not start or end mid-bunsetsu.
-        for node in &mut nodes {
-            if node.start == input.from {
-                node.cost += dict.prefix_penalty(node.lid);
-            }
-            if node.end == len && input.ends_bunsetsu {
-                node.cost += dict.suffix_penalty(node.rid);
-            }
-        }
-        Lattice::index(nodes, input.from, len)
-    }
-
-    fn index(nodes: Vec<Node<'a>>, from: usize, len: usize) -> Self {
-        debug_assert!(
-            nodes.is_sorted_by_key(|node| node.start),
-            "best_path and nbest's forward pass visit nodes in start order"
-        );
-        let mut ending_at = vec![Vec::new(); len + 1];
-        for (k, node) in nodes.iter().enumerate() {
-            ending_at[node.end].push(k);
-        }
-        Lattice {
-            nodes,
-            ending_at,
-            from,
-            len,
         }
     }
 
-    pub fn best_path(&self, dict: &SystemDict, left_rid: PosId) -> Option<Vec<usize>> {
-        let nodes = &self.nodes;
-        let mut best = vec![INFINITE; nodes.len()];
-        let mut back = vec![usize::MAX; nodes.len()];
-        for (k, node) in nodes.iter().enumerate() {
-            if node.start == self.from {
-                best[k] = dict.connection(left_rid, node.lid) + node.cost;
-                continue;
+    fn backward(&mut self) {
+        for pos in (self.frame.from + 1..=self.frame.len).rev() {
+            let mut best_by_lid = Cheapest::default();
+            if pos < self.frame.len {
+                for &q in &self.starts[pos] {
+                    if self.bwd[q] < INFINITE {
+                        let node = &self.nodes[q];
+                        best_by_lid.offer(node.lid, node.cost + self.bwd[q], q);
+                    }
+                }
             }
-            for &p in &self.ending_at[node.start] {
-                if best[p] == INFINITE {
+            let mut by_rid: HashMap<PosId, (i32, usize)> = HashMap::new();
+            for &p in &self.ends[pos] {
+                let rid = self.nodes[p].rid;
+                let (cost, next) = if pos == self.frame.len {
+                    (self.right_cost(&self.nodes[p]), NONE)
+                } else {
+                    *by_rid.entry(rid).or_insert_with(|| {
+                        best_by_lid.cheapest(|lid| self.dict.connection(rid, lid))
+                    })
+                };
+                self.bwd[p] = cost;
+                self.next[p] = next;
+            }
+        }
+    }
+
+    pub fn boundary(&self, p: usize, q: usize) -> bool {
+        let (a, b) = (&self.nodes[p], &self.nodes[q]);
+        self.frame.cut == Some(a.end) || self.dict.is_boundary(a.rid, b.lid)
+    }
+
+    pub fn best_path(&self) -> (Vec<usize>, i32) {
+        let mut best = (INFINITE, NONE);
+        for &q in &self.starts[self.frame.from] {
+            if self.fwd[q] < INFINITE && self.bwd[q] < INFINITE {
+                let cost = self.fwd[q] + self.bwd[q];
+                if cost < best.0 {
+                    best = (cost, q);
+                }
+            }
+        }
+        (self.follow_next(best.1), best.0)
+    }
+
+    pub fn best_split_path(&self) -> (Vec<usize>, i32) {
+        let mut best = (INFINITE, NONE, NONE);
+        for pos in self.frame.from + 1..self.frame.len {
+            for &p in &self.ends[pos] {
+                if self.fwd[p] >= INFINITE {
                     continue;
                 }
-                let cost = best[p] + dict.connection(nodes[p].rid, node.lid) + node.cost;
-                if cost < best[k] {
-                    best[k] = cost;
-                    back[k] = p;
+                for &q in &self.starts[pos] {
+                    if self.bwd[q] >= INFINITE || !self.boundary(p, q) {
+                        continue;
+                    }
+                    let (a, b) = (&self.nodes[p], &self.nodes[q]);
+                    let cost =
+                        self.fwd[p] + self.dict.connection(a.rid, b.lid) + b.cost + self.bwd[q];
+                    if cost < best.0 {
+                        best = (cost, p, q);
+                    }
                 }
             }
         }
-        let mut k = *self.ending_at[self.len]
-            .iter()
-            .filter(|&&k| best[k] != INFINITE)
-            .min_by_key(|&&k| best[k] + dict.connection(nodes[k].rid, 0))?;
-        let mut path = vec![k];
-        while back[k] != usize::MAX {
-            k = back[k];
-            path.push(k);
+        if best.1 == NONE {
+            return (Vec::new(), INFINITE);
+        }
+        let mut path = Vec::new();
+        let mut at = best.1;
+        while at != NONE {
+            path.push(at);
+            at = self.back[at];
         }
         path.reverse();
-        Some(path)
+        path.extend(self.follow_next(best.2));
+        (path, best.0)
+    }
+
+    fn follow_next(&self, first: usize) -> Vec<usize> {
+        let mut path = Vec::new();
+        let mut at = first;
+        while at != NONE {
+            path.push(at);
+            at = self.next[at];
+        }
+        path
+    }
+
+    pub fn fillings(&self, s: usize, e: usize, any_inside: bool) -> Vec<Filling> {
+        let mut arena: Vec<Partial> = Vec::new();
+        let mut at: Vec<Vec<usize>> = vec![Vec::new(); e - s + 1];
+        for &q in &self.starts[s] {
+            let node = &self.nodes[q];
+            if node.end > e || self.fwd[q] >= INFINITE {
+                continue;
+            }
+            at[node.end - s].push(arena.len());
+            arena.push(Partial {
+                parent: NONE,
+                node: q,
+                cost: self.fwd[q],
+                stem_words: 1,
+            });
+        }
+        for x in s + 1..e {
+            let mut bucket = std::mem::take(&mut at[x - s]);
+            bucket.sort_by_key(|&i| arena[i].cost);
+            bucket.truncate(BEAM);
+            for i in bucket {
+                let (cost, stem_words) = (arena[i].cost, arena[i].stem_words);
+                let prev_rid = self.nodes[arena[i].node].rid;
+                for &q in &self.starts[x] {
+                    let node = &self.nodes[q];
+                    if node.end > e {
+                        continue;
+                    }
+                    let inside =
+                        self.frame.cut == Some(x) || self.dict.is_boundary(prev_rid, node.lid);
+                    if inside && !any_inside {
+                        continue;
+                    }
+                    at[node.end - s].push(arena.len());
+                    arena.push(Partial {
+                        parent: i,
+                        node: q,
+                        cost: cost + self.dict.connection(prev_rid, node.lid) + node.cost,
+                        stem_words: stem_words + usize::from(node.start < self.frame.stem_end),
+                    });
+                }
+            }
+        }
+        let mut done: Vec<(i32, usize)> = at[e - s]
+            .iter()
+            .filter(|&&i| self.bwd[arena[i].node] < INFINITE)
+            .map(|&i| (arena[i].cost + self.bwd[arena[i].node], i))
+            .collect();
+        done.sort_unstable();
+        done.truncate(MAX_FILLINGS);
+
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut out: Vec<Filling> = Vec::new();
+        for (cost, i) in done {
+            let mut chain = Vec::new();
+            let mut a = i;
+            while a != NONE {
+                chain.push(arena[a].node);
+                a = arena[a].parent;
+            }
+            chain.reverse();
+            let surface: String = chain.iter().map(|&k| self.nodes[k].surface).collect();
+            let first = &self.nodes[chain[0]];
+            let last = &self.nodes[*chain.last().unwrap()];
+            let one_bunsetsu = !chain.windows(2).any(|w| self.boundary(w[0], w[1]));
+            let inflected = one_bunsetsu
+                && chain.iter().enumerate().any(|(j, &k)| {
+                    let node = &self.nodes[k];
+                    let kana_follows = node.surface.chars().last().is_some_and(is_hiragana)
+                        || chain.get(j + 1).is_some_and(|&n| {
+                            self.nodes[n]
+                                .surface
+                                .chars()
+                                .next()
+                                .is_some_and(is_hiragana)
+                        });
+                    node.kana.is_none()
+                        && (self.grammar.inflects(node.lid) || self.grammar.inflects(node.rid))
+                        && kana_follows
+                });
+            let one_word = chain.len() == 1 && first.kana != Some(Kana::Hiragana);
+            let word_cost = if one_word { cost } else { INFINITE };
+            let plain_word_cost = if one_word && !inflected {
+                cost
+            } else {
+                INFINITE
+            };
+            if let Some(&k) = seen.get(&surface) {
+                out[k].word_cost = out[k].word_cost.min(word_cost);
+                out[k].plain_word_cost = out[k].plain_word_cost.min(plain_word_cost);
+                continue;
+            }
+            let kana = Kana::of_words(chain.iter().map(|&k| self.nodes[k].kana));
+            seen.insert(surface.clone(), out.len());
+            out.push(Filling {
+                surface,
+                rid: last.rid,
+                cost,
+                unit_cost: cost,
+                stem_words: arena[i].stem_words,
+                kana,
+                inflected,
+                word_cost,
+                plain_word_cost,
+                one_bunsetsu,
+                tier: Tier::Fallback,
+                learned: None,
+                discount: 0,
+            });
+        }
+        out
+    }
+}
+
+#[derive(Default)]
+struct Cheapest(Vec<(PosId, i32, usize)>);
+
+impl Cheapest {
+    fn offer(&mut self, id: PosId, cost: i32, node: usize) {
+        match self.0.iter_mut().find(|(i, ..)| *i == id) {
+            Some(entry) if cost < entry.1 => *entry = (id, cost, node),
+            Some(_) => {}
+            None => self.0.push((id, cost, node)),
+        }
+    }
+
+    fn cheapest(&self, connect: impl Fn(PosId) -> i32) -> (i32, usize) {
+        let mut best = (INFINITE, NONE);
+        for &(id, cost, node) in &self.0 {
+            let total = cost + connect(id);
+            if total < best.0 {
+                best = (total, node);
+            }
+        }
+        best
     }
 }

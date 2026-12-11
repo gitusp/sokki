@@ -7,10 +7,10 @@ SKK の操作感で入力し、文脈を見た連文節変換で漢字にする�
 ## SKK との違い
 
 - キー操作は SKK です。大文字で変換の開始と送り仮名の位置を指定します。
-- 辞書は SKK 辞書ではなく、Mozc の OSS 辞書を使います。SKK 辞書 (SKK-JISYO.L) は abbrev の変換だけに使います。
+- 辞書は Mozc の OSS 辞書と、SKK 辞書 (SKK-JISYO.L) を使います。▽ の読みを SKK-JISYO.L が見出しに持つときは、その語を先に出します。そうでなければ、Mozc のコストで文節に区切ります。abbrev の変換も SKK-JISYO.L で行います。
 - 変換は文節に区切った連文節変換です。前後の文節を見て候補を選びます。
 - 直前に確定した文節も見ます。sokki が確定した文字列から覚えるので、テキストフィールドは読みません。
-- 学習は文脈つきです。同じ読みでも、直前の文節によって別の候補を覚えます。「絵を」のあとの「かく」は「描く」、「手紙を」のあとは「書く」と別々に覚えます。
+- 学習は SKK の個人辞書と同じ形で覚え、直前の文節も覚えます。同じ読みでも、直前の文節によって別の候補が先に来ます。「絵を」のあとの「かく」は「描く」、「手紙を」のあとは「書く」と別々に覚えます。
 - sticky shift はありません。
 
 ## 試す
@@ -21,7 +21,7 @@ SKK の操作感で入力し、文脈を見た連文節変換で漢字にする�
 	cargo install --path crates/sokki-cli
 	```
 
-2. システム辞書を作ります。Mozc の辞書データと、abbrev に使う SKK-JISYO.L を、それぞれ固定したコミットからダウンロードし、`~/.local/share/sokki/system.dict` (約 55 MB) に書き出します。辞書の形式が変わったときも、このコマンドで作り直します。
+2. システム辞書を作ります。Mozc の辞書データと SKK-JISYO.L を、それぞれ固定したコミットからダウンロードし、`~/.local/share/sokki/system.dict` (約 59 MB) に書き出します。辞書の形式が変わったときも、このコマンドで作り直します。
 
 	```sh
 	sokki dict build
@@ -44,10 +44,10 @@ sokki keys --trace 'Watashinonamae<space><S-left><enter>'
 直前に確定した文字列で、変換が変わります。
 
 ```sh
-sokki keys 'Uri<space>'
-# view:   [あ] ▼[瓜]
-sokki keys 'E<space><C-j>woUri<space>'
-# view:   [あ] ▼[売り]
+sokki keys 'Katei<space>'
+# view:   [あ] ▼[家庭]
+sokki keys 'Kono<C-j>Katei<space>'
+# view:   [あ] ▼[過程]
 ```
 
 ## 主なキー
@@ -98,7 +98,7 @@ XDG Base Directory に置きます。macOS でも同じ場所です。
 | --- | --- |
 | `~/.config/sokki/config.toml` | `kana_rule` (かなテーブルのファイル名)、`candidate_labels` (候補窓で候補を選ぶキー)、`convert_triggers` (▽ の変換を始める文字)、`[keymap.<文脈>]` (キーバインド) |
 | `~/.config/sokki/kana-rule.conf` | かなテーブル。macSKK の `kana-rule.conf` と同じ形式で、`<okuri>` と `<shift>` も使える |
-| `~/.local/share/sokki/history.tsv` | 学習履歴 |
+| `~/.local/share/sokki/history.tsv` | 学習履歴。古い形式のファイルは読んで移し、最初の保存のときに `history.tsv.v1.bak` に残す |
 
 `config.toml` の例です。
 
@@ -132,7 +132,7 @@ sokki dict build --data-dir /tmp/sokki-data
 sokki convert --data-dir /tmp/sokki-data かく
 ```
 
-テストは `crates/sokki-core/testdata/mini/` の小さな辞書を使います。この辞書は `scripts/extract_mini.py` が Mozc のデータから作ります。abbrev の `SKK-JISYO.json` は、テストのために手で書いたものです。
+テストは `crates/sokki-core/testdata/mini/` の小さな辞書を使います。この辞書は `scripts/extract_mini.py` が Mozc のデータから作ります。`SKK-JISYO.json` のかなの見出しは SKK-JISYO.L から写したもので、abbrev の見出しはテストのために手で書いたものです。
 
 macOS の入力メソッドは `macos/` にあり、`crates/sokki-ffi` の UniFFI バインディングでコアを呼びます。Swift のテストは `scripts/build-macos.sh` のあとに実行します。
 
