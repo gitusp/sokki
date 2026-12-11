@@ -101,7 +101,7 @@ impl History {
             Err(e) => return Err(e),
         };
         let mut history = History::default();
-        for line in text.lines().filter(|l| !l.starts_with('#')) {
+        for line in text.lines() {
             let fields: Vec<String> = line.split('\t').map(unescape).collect();
             let stamp = fields.last().and_then(|f| f.parse::<u64>().ok());
             match (fields.first().map(String::as_str), fields.len(), stamp) {
@@ -171,19 +171,17 @@ impl History {
 
     fn write(&self, path: &Path) -> std::io::Result<()> {
         let mut lines: Vec<(u64, String)> = Vec::with_capacity(self.count);
-        for (key, entries) in &self.nasi {
+        for (key, entries) in self.nasi.iter().chain(&self.ari) {
             for e in entries {
-                let fields = ["n", key, &e.word, &e.prev, &e.stamp.to_string()];
-                lines.push((e.stamp, join(&fields)));
-            }
-        }
-        for (key, entries) in &self.ari {
-            for e in entries {
-                let Some(okuri) = &e.okuri else { continue };
-                let kana = okuri.kana.to_string();
                 let stamp = e.stamp.to_string();
-                let fields = ["a", key, &e.word, &e.prev, &kana, &okuri.head, &stamp];
-                lines.push((e.stamp, join(&fields)));
+                let line = match &e.okuri {
+                    None => join(&["n", key, &e.word, &e.prev, &stamp]),
+                    Some(okuri) => {
+                        let kana = okuri.kana.to_string();
+                        join(&["a", key, &e.word, &e.prev, &kana, &okuri.head, &stamp])
+                    }
+                };
+                lines.push((e.stamp, line));
             }
         }
         for (reading, reseg) in &self.resegs {
