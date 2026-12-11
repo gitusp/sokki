@@ -50,8 +50,13 @@ commit = ["enter", "C-j"]
 cancel = ["esc", "C-g"]
 back_to_composing = ["bs"]
 register = ["C-r"]
+purge = ["X"]
 
 [keymap.registering]
 commit = ["enter"]
 cancel = ["esc", "C-g"]
 delete_back = ["bs"]
+
+[keymap.purging]
+commit = ["y"]
+cancel = ["n", "esc", "C-g"]

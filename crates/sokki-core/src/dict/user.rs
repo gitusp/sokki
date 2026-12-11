@@ -75,8 +75,21 @@ impl UserDict {
         self.unsaved = true;
     }
 
-    /// Writes the whole dictionary, sorted by reading, when a registration changed it since it
-    /// was read or last written. Until then the file keeps what anyone else wrote to it.
+    /// Removes every candidate for `key` that reads as `word`, among the okuri-nasi words, and
+    /// `key` when no candidate is left.
+    pub fn remove(&mut self, key: &str, word: &str) {
+        self.unsaved |= remove(&mut self.nasi, key, word);
+    }
+
+    /// Removes `word` among the okuri-ari words for `key`, as `remove` does. A `[る/.../]` block
+    /// stays.
+    pub fn remove_okuri(&mut self, key: &str, word: &str) {
+        self.unsaved |= remove(&mut self.ari, key, word);
+    }
+
+    /// Writes the whole dictionary, sorted by reading, when a registration or a removal changed
+    /// it since it was read or last written. Until then the file keeps what anyone else wrote to
+    /// it.
     pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
         if !self.unsaved {
             return Ok(());
@@ -109,6 +122,23 @@ fn put_first(candidates: &mut Vec<String>, word: &str) {
         None => write(word),
     };
     candidates.insert(0, candidate);
+}
+
+fn remove(table: &mut BTreeMap<String, Vec<String>>, key: &str, word: &str) -> bool {
+    let Some(candidates) = table.get_mut(key) else {
+        return false;
+    };
+    let places: Vec<usize> = plain(candidates)
+        .filter(|(_, c)| read(c).as_deref() == Some(word))
+        .map(|(at, _)| at)
+        .collect();
+    for &at in places.iter().rev() {
+        candidates.remove(at);
+    }
+    if candidates.is_empty() {
+        table.remove(key);
+    }
+    !places.is_empty()
 }
 
 /// The candidates outside SKK's `[okurigana/.../]` blocks, with their places.

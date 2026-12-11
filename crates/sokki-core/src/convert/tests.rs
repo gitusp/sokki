@@ -690,6 +690,64 @@ fn the_oldest_learning_goes_first_past_the_cap() {
 }
 
 #[test]
+fn a_forgotten_entry_leaves_room_under_the_cap() {
+    let conv = Converter::new(
+        mini_dict(),
+        History::with_cap(10),
+        UserDict::default(),
+        None,
+    );
+    let learn = |text: &str| {
+        let full_width = conv.convert_abbrev(text, START).candidates[1].clone();
+        conv.commit_abbrev(&mut Context::default(), text, &full_width);
+    };
+    for i in 0..10 {
+        learn(&format!("a{i}"));
+    }
+    conv.forget(&Taught::Abbrev {
+        text: "a0",
+        surface: "ａ０",
+    });
+    learn("a10");
+    let first = |text: &str| {
+        conv.convert_abbrev(text, START).candidates[0]
+            .surface
+            .clone()
+    };
+    assert_eq!(first("a0"), "a0");
+    assert_eq!(first("a1"), "ａ１");
+    assert_eq!(first("a10"), "ａ１０");
+}
+
+#[test]
+fn forgetting_drops_what_a_bunsetsu_taught_after_every_bunsetsu() {
+    let conv = mini_converter();
+    let kanji = Taught::Kana {
+        reading: "かんじ",
+        okuri: None,
+        surface: "幹事",
+    };
+    assert!(!conv.remembers(&kanji));
+    let mut today = after(&conv, "きょう", "今日", "の");
+    choose(&conv, &mut today, "かんじ", None, "幹事");
+    choose(&conv, &mut Context::default(), "かんじ", None, "幹事");
+    commit_sentence(
+        &conv,
+        &mut Context::default(),
+        &[("かんじ", "幹事"), ("を", "を")],
+    );
+    choose(&conv, &mut Context::default(), "かんじ", None, "漢字");
+    assert!(conv.remembers(&kanji));
+    conv.forget(&kanji);
+    assert!(!conv.remembers(&kanji));
+    today = after(&conv, "きょう", "今日", "の");
+    assert_eq!(top(&conv, today.left(), "かんじ", None), "漢字");
+    let list = listed(&conv, START, "かんじ", None);
+    let unlearned = listed(&mini_converter(), START, "かんじ", None);
+    assert_eq!(position(&list, "幹事"), position(&unlearned, "幹事"));
+}
+
+#[test]
 fn committing_moves_the_context_to_the_last_bunsetsu() {
     let conv = mini_converter();
     let mut ctx = Context::default();

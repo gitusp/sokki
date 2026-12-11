@@ -48,6 +48,19 @@ pub(crate) struct Okuri {
     pub head: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Lesson {
+    pub key: String,
+    pub word: String,
+    pub okuri: Option<Okuri>,
+}
+
+impl Lesson {
+    fn is(&self, learned: &Learned) -> bool {
+        learned.word == self.word && learned.okuri == self.okuri
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Reseg {
     ends: Vec<usize>,
@@ -102,18 +115,27 @@ impl History {
                     stamp,
                 }),
                 (Some("n"), 5, Some(stamp)) => {
-                    history.put_nasi(&fields[1], &fields[2], &fields[3], stamp);
+                    let lesson = Lesson {
+                        key: fields[1].clone(),
+                        word: fields[2].clone(),
+                        okuri: None,
+                    };
+                    history.learn(lesson, &fields[3], stamp);
                 }
                 (Some("a"), 7, Some(stamp)) => {
                     let mut kana = fields[4].chars();
                     let (Some(first), None) = (kana.next(), kana.next()) else {
                         continue;
                     };
-                    let okuri = Okuri {
-                        kana: first,
-                        head: fields[5].clone(),
+                    let lesson = Lesson {
+                        key: fields[1].clone(),
+                        word: fields[2].clone(),
+                        okuri: Some(Okuri {
+                            kana: first,
+                            head: fields[5].clone(),
+                        }),
                     };
-                    history.put_ari(&fields[1], &fields[2], &fields[3], okuri, stamp);
+                    history.learn(lesson, &fields[3], stamp);
                 }
                 (Some("r"), 4, Some(stamp)) => {
                     if let Some(ends) = parse_ends(&fields[1], &fields[2]) {
@@ -213,41 +235,55 @@ impl History {
         self.resegs.get(reading).map(|r| r.ends.as_slice())
     }
 
-    pub(crate) fn put_nasi(&mut self, key: &str, word: &str, prev: &str, stamp: u64) {
+    pub(crate) fn learn(&mut self, lesson: Lesson, prev: &str, stamp: u64) {
+        self.last_stamp = self.last_stamp.max(stamp);
+        let Lesson { key, word, okuri } = lesson;
         let learned = Learned {
-            word: word.to_string(),
+            word,
             prev: prev.to_string(),
-            okuri: None,
+            okuri,
             stamp,
         };
-        self.put(Table::Nasi, key, learned);
-    }
-
-    pub(crate) fn put_ari(&mut self, key: &str, word: &str, prev: &str, okuri: Okuri, stamp: u64) {
-        let learned = Learned {
-            word: word.to_string(),
-            prev: prev.to_string(),
-            okuri: Some(okuri),
-            stamp,
-        };
-        self.put(Table::Ari, key, learned);
-    }
-
-    fn put(&mut self, table: Table, key: &str, learned: Learned) {
-        self.last_stamp = self.last_stamp.max(learned.stamp);
-        let map = match table {
-            Table::Nasi => &mut self.nasi,
-            Table::Ari => &mut self.ari,
-        };
-        let entries = map.entry(key.to_string()).or_default();
+        let map = self.table(learned.okuri.is_some());
+        let entries = map.entry(key).or_default();
         let before = entries.len();
         entries.retain(|e| {
             !(e.word == learned.word && e.prev == learned.prev && e.okuri == learned.okuri)
         });
-        self.count -= before - entries.len();
+        let dropped = before - entries.len();
         entries.push(learned);
-        self.count += 1;
+        self.count = self.count + 1 - dropped;
         self.evict();
+    }
+
+    pub(crate) fn knows(&self, lesson: &Lesson) -> bool {
+        let entries = match lesson.okuri {
+            Some(_) => self.ari(&lesson.key),
+            None => self.nasi(&lesson.key),
+        };
+        entries.iter().any(|e| lesson.is(e))
+    }
+
+    pub(crate) fn forget(&mut self, lesson: &Lesson) {
+        let map = self.table(lesson.okuri.is_some());
+        let Some(entries) = map.get_mut(&lesson.key) else {
+            return;
+        };
+        let before = entries.len();
+        entries.retain(|e| !lesson.is(e));
+        let dropped = before - entries.len();
+        if entries.is_empty() {
+            map.remove(&lesson.key);
+        }
+        self.count -= dropped;
+    }
+
+    fn table(&mut self, okuri_ari: bool) -> &mut HashMap<String, Vec<Learned>> {
+        if okuri_ari {
+            &mut self.ari
+        } else {
+            &mut self.nasi
+        }
     }
 
     pub(crate) fn set_reseg(&mut self, reading: &str, ends: Option<Vec<usize>>, stamp: u64) {
@@ -292,12 +328,6 @@ impl History {
             .sum::<usize>()
             + self.resegs.len();
     }
-}
-
-#[derive(Clone, Copy)]
-enum Table {
-    Nasi,
-    Ari,
 }
 
 fn parse_ends(reading: &str, text: &str) -> Option<Vec<usize>> {

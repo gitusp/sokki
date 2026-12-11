@@ -3,8 +3,9 @@
 //! comes first in its tier where the user marked the reading off, or after the same bunsetsu
 //! it was committed after. Elsewhere it is a discount on the cost.
 
+use super::Taught;
 use super::grammar::{Grammar, consonant, is_hiragana};
-use super::history::{History, Learned, Okuri};
+use super::history::{History, Learned, Lesson, Okuri};
 use super::lattice::Kana;
 use super::rank::{Filling, Rank};
 use crate::dict::{PosId, SystemDict};
@@ -54,59 +55,93 @@ fn stem_of<'a>(surface: &'a str, tail: &str) -> Option<&'a str> {
         .or_else(|| surface.strip_suffix(chars::hira_to_kata(tail).as_str()))
 }
 
-pub(crate) struct Unit<'a> {
-    pub reading: &'a str,
-    pub okuri: Option<usize>,
-    pub surface: &'a str,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Commit {
+    Alone,
+    InSentence,
 }
 
-/// A bunsetsu typed with okurigana is kept okuri-ari, as SKK keeps it. A single bunsetsu is
-/// also kept okuri-nasi under its whole reading, as SKK keeps a ▽ without okurigana.
 pub(crate) fn learn_commit(
     history: &mut History,
     grammar: &Grammar,
     dict: &SystemDict,
     prev: &str,
-    units: &[Unit],
+    units: &[Taught],
     stamp: u64,
 ) {
-    let single = units.len() == 1;
-    let mut prev = prev.to_string();
+    let commit = match units {
+        [_] => Commit::Alone,
+        _ => Commit::InSentence,
+    };
+    let mut prev = prev;
     for unit in units {
-        let (r, s) = (unit.reading, unit.surface);
-        let rc: Vec<char> = r.chars().collect();
-        let ari = match unit.okuri.filter(|&k| k < rc.len()) {
-            Some(k) => {
-                let tail: String = rc[k..].iter().collect();
-                stem_of(s, &tail).map(|stem| {
-                    let mut key: String = rc[..k].iter().collect();
-                    key.push(consonant(rc[k]));
-                    (key, stem.to_string(), rc[k], k)
-                })
-            }
-            None => {
-                let ari = ari_unit(r, s);
-                if single || ari.is_none() {
-                    history.put_nasi(r, s, &prev, stamp);
-                }
-                ari.map(|a| (a.key, a.word, a.kana, a.stem))
-            }
-        };
-        if let Some((key, word, kana, stem)) = ari {
-            let typed = || Okuri {
-                kana,
-                head: key.clone(),
-            };
-            if let Some((head, head_word)) = grammar
-                .dictionary_head(dict, r, s, stem)
-                .filter(|(head, _)| *head != key)
-            {
-                history.put_ari(&head, &head_word, &prev, typed(), stamp);
-            }
-            history.put_ari(&key, &word, &prev, typed(), stamp);
+        for lesson in lessons(grammar, dict, unit, commit) {
+            history.learn(lesson, prev, stamp);
         }
-        prev = s.to_string();
+        prev = unit.surface();
     }
+}
+
+pub(crate) fn lessons(
+    grammar: &Grammar,
+    dict: &SystemDict,
+    unit: &Taught,
+    commit: Commit,
+) -> Vec<Lesson> {
+    let nasi = |key: &str, word: &str| Lesson {
+        key: key.to_string(),
+        word: word.to_string(),
+        okuri: None,
+    };
+    let (r, okuri, s) = match *unit {
+        Taught::Abbrev { text, surface } => return vec![nasi(text, surface)],
+        Taught::Kana {
+            reading,
+            okuri,
+            surface,
+        } => (reading, okuri, surface),
+    };
+    let mut lessons = Vec::new();
+    let rc: Vec<char> = r.chars().collect();
+    let ari = match okuri.filter(|&k| k < rc.len()) {
+        Some(k) => {
+            let tail: String = rc[k..].iter().collect();
+            stem_of(s, &tail).map(|stem| {
+                let mut key: String = rc[..k].iter().collect();
+                key.push(consonant(rc[k]));
+                (key, stem.to_string(), rc[k], k)
+            })
+        }
+        None => {
+            let ari = ari_unit(r, s);
+            if commit == Commit::Alone || ari.is_none() {
+                lessons.push(nasi(r, s));
+            }
+            ari.map(|a| (a.key, a.word, a.kana, a.stem))
+        }
+    };
+    if let Some((key, word, kana, stem)) = ari {
+        let typed = Some(Okuri {
+            kana,
+            head: key.clone(),
+        });
+        if let Some((head, head_word)) = grammar
+            .dictionary_head(dict, r, s, stem)
+            .filter(|(head, _)| *head != key)
+        {
+            lessons.push(Lesson {
+                key: head,
+                word: head_word,
+                okuri: typed.clone(),
+            });
+        }
+        lessons.push(Lesson {
+            key,
+            word,
+            okuri: typed,
+        });
+    }
+    lessons
 }
 
 struct Judge<'a> {

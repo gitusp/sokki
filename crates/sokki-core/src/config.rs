@@ -387,6 +387,48 @@ mod tests {
     }
 
     #[test]
+    fn purging_has_its_own_keys() {
+        use crate::key::parse_key;
+        use crate::keymap::{Action, Context};
+        let keymap = Keymap::default();
+        let action = |context, key| keymap.action(context, parse_key(key).unwrap());
+        assert_eq!(action(Context::Converting, "X"), Some(Action::Purge));
+        assert_eq!(
+            action(Context::Converting, "x"),
+            Some(Action::PrevCandidate)
+        );
+        assert_eq!(action(Context::Purging, "y"), Some(Action::Commit));
+        for key in ["n", "esc", "C-g"] {
+            assert_eq!(action(Context::Purging, key), Some(Action::Cancel), "{key}");
+        }
+        assert_eq!(action(Context::Purging, "enter"), None);
+        assert_eq!(action(Context::Purging, "X"), None);
+        assert_eq!(
+            keymap_error("purging", "[keymap.purging]\npurge = [\"X\"]\n"),
+            KeymapError::InvalidAction {
+                context: "purging".into(),
+                action: "purge".into()
+            }
+        );
+        let moved = config_dir_with(
+            "purging-moved",
+            &[(
+                "config.toml",
+                "[keymap.converting]\npurge = [\"C-d\"]\n\
+                 [keymap.purging]\ncommit = [\"enter\"]\ncancel = [\"C-g\"]\n",
+            )],
+        );
+        let keymap = Config::load(&moved).unwrap().keymap;
+        let action = |context, key| keymap.action(context, parse_key(key).unwrap());
+        assert_eq!(action(Context::Converting, "C-d"), Some(Action::Purge));
+        assert_eq!(action(Context::Converting, "X"), None);
+        assert_eq!(action(Context::Purging, "enter"), Some(Action::Commit));
+        assert_eq!(action(Context::Purging, "C-g"), Some(Action::Cancel));
+        assert_eq!(action(Context::Purging, "y"), None);
+        assert_eq!(action(Context::Purging, "n"), None);
+    }
+
+    #[test]
     fn keymap_keys_must_parse() {
         assert_eq!(
             keymap_error("key", "[keymap.converting]\nnext_candidate = [\"hyper\"]\n"),
