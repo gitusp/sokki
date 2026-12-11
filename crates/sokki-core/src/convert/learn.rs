@@ -286,7 +286,6 @@ impl Lookup<'_> {
             None => (history.nasi(self.reading), "", self.reading),
         };
         let cost = fillings.first().map_or(0, |f| f.cost);
-        let mut committed_kana: Vec<Filling> = Vec::new();
         for e in entries {
             let forms = [tail.to_string(), chars::hira_to_kata(tail)];
             let Some((full, kana)) = forms.iter().find_map(|tail| {
@@ -295,18 +294,16 @@ impl Lookup<'_> {
             }) else {
                 continue;
             };
-            let spelled = |f: &Filling| f.surface == full;
-            if fillings.iter().any(spelled) || committed_kana.iter().any(spelled) {
+            if fillings.iter().any(|f| f.surface == full) {
                 continue;
             }
             let (learned, discount) =
                 judge.judge(entries, &e.word, tail.chars().next(), true, head);
-            committed_kana.push(Filling {
+            fillings.push(Filling {
                 learned,
                 discount,
                 ..Filling::unspelled(full, self.dict.unknown_id(), cost, Some(kana))
             });
         }
-        fillings.append(&mut committed_kana);
     }
 }
