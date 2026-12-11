@@ -73,11 +73,11 @@ enum State {
     Purging(Converting),    // フォーカス文節の候補を忘れるかを聞いている ▼
     Registering(Box<Registering>), // 単語登録
 }
-struct Composing { kana: String, romaji: String, okuri: Okuri }
-enum Okuri {
-    None,         // 送り仮名なし。romaji は kana の続き
-    Pending,      // 送り仮名を始めたが、まだかなが出ていない。romaji は送り仮名の続き
-    Kana(String), // 送り仮名のかな (空でない)。romaji はその続き
+struct Composing {
+    kana: String,
+    romaji: String,
+    okuri: Option<String>, // 送り仮名のかな。None は送り仮名なしで、romaji は kana の続き。
+                           // Some は romaji が送り仮名の続き。始めてかなが出るまでは空
 }
 struct Converting {
     reading: String,              // かなの読み、または abbrev の文字列
@@ -166,7 +166,7 @@ convert_triggers = "、。"
 この設定で `Kyouhaiitenkidesune.` と打つと、Space なしで「▼今日はいい天気ですね。」になります。
 
 1. 照合するのは、かなテーブルが出した文字です。キーではありません。組み込みのテーブルでは `,` が「、」を出します。`,` をそのまま出し、`z,` で「、」を出すテーブルなら、`z,` で始めます。ローマ字の続きで出た文字も同じです。比べるのはテーブルの 2 列目 (ひらがな) なので、半角カナモードでも「､」ではなく「、」と書きます。
-2. 始めるのは、送り仮名がない (`okuri` が `Okuri::None`) ▽ で、キーの `feed` が読みに文字を足し、読みの末尾が `convert_triggers` の文字で、その前に読みがあるときだけです。`Q,` は「▽、」のままです。abbrev の ▽ では始めません。送り仮名は最初のかなで変換するので、対象外です。
+2. 始めるのは、送り仮名がない (`okuri` が `None`) ▽ で、キーの `feed` が読みに文字を足し、読みの末尾が `convert_triggers` の文字で、その前に読みがあるときだけです。`Q,` は「▽、」のままです。abbrev の ▽ では始めません。送り仮名は最初のかなで変換するので、対象外です。
 3. その文字は読みに含めません。末尾の 1 文字を除いた読みを変換し、文字は `Converting.trigger` に持ちます。
 4. ▼ では、文字を文節のあとに `SpanStyle::Input` で表示します。文節ではないので、文節と同じ見た目にはしません。Enter、`C-j`、最後の文節での候補ラベル、暗黙の確定、`Session::flush` のどれでも、文節のあとに確定します。表示も確定も ▽ の読みと同じく、モードに合った形です。半角カナモードでは「､」です。学習するのは文節だけです。
 5. 読みの末尾は、ほかの変換と同じく EOS につなぎます。Mozc の evaluation.tsv では、句読点を読みに入れるより、EOS のほうが同じか良い結果でした。確定した文字は、直接打った文字と同じく文脈を進めます。
