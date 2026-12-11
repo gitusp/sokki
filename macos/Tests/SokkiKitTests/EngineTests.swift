@@ -5,12 +5,11 @@ import XCTest
 
 /// Config and data directories in a fresh temp dir, so tests never read or write the user's
 /// config or learning history.
-private func scratchDirs() throws -> (config: URL, data: URL, cache: URL) {
+private func scratchDirs() throws -> (config: URL, data: URL) {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("sokki-\(UUID().uuidString)")
     let dirs = (
         config: root.appendingPathComponent("config"),
-        data: root.appendingPathComponent("data"),
-        cache: root.appendingPathComponent("cache")
+        data: root.appendingPathComponent("data")
     )
     for dir in [dirs.config, dirs.data] {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -30,7 +29,7 @@ final class EngineTests: XCTestCase {
     func testAMissingDictionaryIsADictionaryError() throws {
         let dirs = try scratchDirs()
         XCTAssertThrowsError(
-            try SokkiEngine.withDirs(configDir: dirs.config.path, dataDir: dirs.data.path, cacheDir: dirs.cache.path)
+            try SokkiEngine.withDirs(configDir: dirs.config.path, dataDir: dirs.data.path)
         ) { error in
             guard case EngineError.Dictionary = error else {
                 return XCTFail("expected EngineError.Dictionary, got \(error)")
@@ -103,7 +102,7 @@ private func realEngine() throws -> SokkiEngine {
     try FileManager.default.createSymbolicLink(
         at: dirs.data.appendingPathComponent("system.dict"), withDestinationURL: dictionary)
     do {
-        return try SokkiEngine.withDirs(configDir: dirs.config.path, dataDir: dirs.data.path, cacheDir: dirs.cache.path)
+        return try SokkiEngine.withDirs(configDir: dirs.config.path, dataDir: dirs.data.path)
     } catch EngineError.Dictionary(message: let message) {
         throw XCTSkip(message)
     }

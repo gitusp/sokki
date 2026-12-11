@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::dict::{PosId, SystemDict, UserDict};
 use crate::kana::chars;
 use grammar::Grammar;
-use lattice::{End, Frame, INFINITE, Kana, Lattice, Node};
+use lattice::{Frame, INFINITE, Kana, Lattice, Node};
 use learn::{Commit, Lookup};
 use rank::{Filling, K_WORD, Tier};
 
@@ -64,13 +64,6 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(bunsetsu: &str, rid: PosId) -> Self {
-        Context {
-            bunsetsu: bunsetsu.to_string(),
-            rid,
-        }
-    }
-
     pub fn left(&self) -> Left<'_> {
         Left {
             text: &self.bunsetsu,
@@ -157,41 +150,20 @@ enum Plan {
 }
 
 impl Converter {
-    /// The bunsetsu of a format 1 history are learned again here, oldest first, each as a
-    /// commit of its own. With no `files`, `save` writes nothing.
+    /// With no `files`, `save` writes nothing.
     pub fn new(
         dict: SystemDict,
-        mut history: History,
+        history: History,
         user_dict: UserDict,
         files: Option<Files>,
     ) -> Self {
-        let grammar = Grammar::new(&dict);
-        for legacy in history.take_legacy() {
-            let unit = Taught::Kana {
-                reading: &legacy.reading,
-                okuri: None,
-                surface: &legacy.surface,
-            };
-            learn::learn_commit(
-                &mut history,
-                &grammar,
-                &dict,
-                &legacy.prev,
-                &[unit],
-                legacy.stamp,
-            );
-        }
         Converter {
-            grammar,
+            grammar: Grammar::new(&dict),
             dict,
             history: Mutex::new(history),
             user_dict: Mutex::new(user_dict),
             files,
         }
-    }
-
-    pub fn dict(&self) -> &SystemDict {
-        &self.dict
     }
 
     fn history(&self) -> MutexGuard<'_, History> {
@@ -212,11 +184,10 @@ impl Converter {
     /// words, then SKK-JISYO.L's, then the rest by cost, then the kana typed. A bunsetsu in the
     /// middle of a sentence goes by cost alone.
     pub fn convert(&self, req: &Request) -> Vec<Segment> {
-        let history = self.history();
-        self.solve(req, Some(&history))
+        self.solve(req, &self.history())
     }
 
-    fn solve(&self, req: &Request, history: Option<&History>) -> Vec<Segment> {
+    fn solve(&self, req: &Request, history: &History) -> Vec<Segment> {
         let reading = req.reading;
         let at = char_starts(reading);
         let len = at.len() - 1;
@@ -229,9 +200,9 @@ impl Converter {
         let okuri = req.okuri.filter(|&o| o < len);
         let cut = first_end.filter(|&e| e < len);
         let marked_whole = from == 0 && cut.is_none();
-        let reseg = history
-            .filter(|_| marked_whole && okuri.is_none() && first_end.is_none())
-            .and_then(|h| h.reseg(reading));
+        let reseg = (marked_whole && okuri.is_none() && first_end.is_none())
+            .then(|| history.reseg(reading))
+            .flatten();
         let one_unit = marked_whole
             && (okuri.is_some() || first_end.is_some() || reseg.is_some_and(|r| r.len() == 1));
         let parts = self.registered_parts(reading, &at, from, okuri);
@@ -254,22 +225,18 @@ impl Converter {
         let unit = |any_inside: bool| {
             let mut fillings = lattice.fillings(0, len, any_inside);
             let rid = self.dict.unknown_id();
-            if okuri.is_none() {
-                rank::add_unspelled_words(&mut fillings, &listed, reading, rid);
-            }
+            rank::add_unspelled_words(&mut fillings, &listed, reading, rid);
             rank::add_registered_words(&mut fillings, &registered, reading, rid);
-            if let Some(history) = history {
-                let lookup = Lookup {
-                    history,
-                    grammar: &self.grammar,
-                    dict: &self.dict,
-                    reading,
-                    okuri,
-                    context: req.left.text,
-                    unit: true,
-                };
-                lookup.apply(&mut fillings, self.dict.unknown_id());
-            }
+            let lookup = Lookup {
+                history,
+                grammar: &self.grammar,
+                dict: &self.dict,
+                reading,
+                okuri,
+                context: req.left.text,
+                unit: true,
+            };
+            lookup.apply(&mut fillings);
             rank::order_unit(&mut fillings, &listed, &registered, registered_tier);
             fillings
         };
@@ -291,7 +258,7 @@ impl Converter {
             _ => {
                 let word_spans_reading = lattice.spans(0, len)
                     || !listed.is_empty()
-                    || history.is_some_and(|h| !h.nasi(reading).is_empty());
+                    || !history.nasi(reading).is_empty();
                 let mut whole = unit(one_unit || word_spans_reading);
                 let has_word = whole.first().is_some_and(|f| f.tier <= Tier::WordInflected);
                 if !one_unit && word_spans_reading && !has_word {
@@ -321,42 +288,35 @@ impl Converter {
             }
         };
 
-        let mut segments: Vec<(usize, usize, Vec<Filling>)> = Vec::new();
         match plan {
-            Plan::Whole(fillings) => segments.push((0, len, fillings)),
+            Plan::Whole(fillings) => vec![self.segment(0, len, reading, fillings, &registered)],
             Plan::Ends(ends) => {
+                let mut segments = Vec::new();
                 let mut start = from;
                 let mut context = req.left.text.to_string();
                 for end in ends {
                     let any_inside = reseg.is_some() || (first_end.is_some() && start == from);
                     let mut fillings = lattice.fillings(start, end, any_inside);
-                    if let Some(history) = history {
-                        let lookup = Lookup {
-                            history,
-                            grammar: &self.grammar,
-                            dict: &self.dict,
-                            reading: sub(start, end),
-                            okuri: None,
-                            context: &context,
-                            unit: false,
-                        };
-                        lookup.apply(&mut fillings, self.dict.unknown_id());
-                        rank::sort(&mut fillings);
-                    }
+                    let lookup = Lookup {
+                        history,
+                        grammar: &self.grammar,
+                        dict: &self.dict,
+                        reading: sub(start, end),
+                        okuri: None,
+                        context: &context,
+                        unit: false,
+                    };
+                    lookup.apply(&mut fillings);
+                    rank::sort(&mut fillings);
                     if let Some(f) = fillings.first() {
                         context.clone_from(&f.surface);
                     }
-                    segments.push((start, end, fillings));
+                    segments.push(self.segment(start, end, sub(start, end), fillings, &registered));
                     start = end;
                 }
+                segments
             }
         }
-        segments
-            .into_iter()
-            .map(|(start, end, fillings)| {
-                self.segment(start, end, sub(start, end), fillings, &registered)
-            })
-            .collect()
     }
 
     fn registered_parts(
@@ -384,14 +344,13 @@ impl Converter {
                         }),
                 );
             }
-            let Some(k) = okuri.filter(|&k| x < k && k < len) else {
+            let Some((key, tail)) = okuri
+                .filter(|&k| x < k)
+                .and_then(|k| split_okuri(sub(x, len), k - x))
+            else {
                 continue;
             };
-            let Some(kana) = sub(k, k + 1).chars().next() else {
-                continue;
-            };
-            let tail = sub(k, len);
-            let words = user_dict.okuri_words(&okuri_key(sub(x, k), kana));
+            let words = user_dict.okuri_words(&key);
             parts.extend(words.into_iter().map(|word| Registered {
                 start: x,
                 end: len,
@@ -477,22 +436,12 @@ impl Converter {
                         }
                     });
                     for p in mine.filter(|p| p.okuri_ari) {
-                        if keeps_okuri(x, len, &p.surface, noun) {
-                            put(&p.surface, noun, noun, undercut_noun(len));
-                        }
+                        put(&p.surface, noun, noun, undercut_noun(len));
                     }
                 }
                 nodes.append(&mut open);
             }
-            let unknown = self.dict.unknown_id();
-            nodes.push(word(
-                x,
-                x + 1,
-                unknown,
-                unknown,
-                UNKNOWN_COST,
-                sub(x, x + 1),
-            ));
+            nodes.push(word(x, x + 1, noun, noun, UNKNOWN_COST, sub(x, x + 1)));
             for node in &mut nodes[first..] {
                 node.kana = Kana::of(node.surface, sub(node.start, node.end));
             }
@@ -501,13 +450,8 @@ impl Converter {
             from: req.from,
             len,
             left: req.left.rid,
-            end: if okuri.is_some() {
-                End::Okurigana
-            } else {
-                End::Bunsetsu
-            },
             cut,
-            stem_end: okuri.unwrap_or(len),
+            okuri,
         };
         Lattice::new(&self.dict, &self.grammar, frame, nodes)
     }
@@ -636,7 +580,7 @@ impl Converter {
                     okuri: None,
                     left: ctx.left(),
                 },
-                None,
+                &History::default(),
             );
             let moved = plain.iter().map(|s| s.end).ne(ends.iter().copied());
             history.set_reseg(&reading, moved.then_some(ends), stamp);
@@ -701,9 +645,8 @@ impl Converter {
             from: 0,
             len,
             left: ctx.rid,
-            end: End::Bunsetsu,
             cut: None,
-            stem_end: len,
+            okuri: None,
         };
         let lattice = Lattice::new(&self.dict, &self.grammar, frame, nodes);
         let (path, _) = lattice.best_path();
@@ -809,18 +752,11 @@ impl Converter {
     }
 }
 
-/// SKK's okuri-ari key: the stem and the consonant of the okurigana's first kana.
-fn okuri_key(stem: &str, kana: char) -> String {
-    let mut key = stem.to_string();
-    key.push(grammar::consonant(kana));
-    key
-}
-
 fn split_okuri(reading: &str, okuri: usize) -> Option<(String, &str)> {
     let stem = &reading[..reading.char_indices().nth(okuri)?.0];
     let okurigana = &reading[stem.len()..];
-    let kana = okurigana.chars().next()?;
-    (!stem.is_empty()).then(|| (okuri_key(stem, kana), okurigana))
+    let consonant = grammar::consonant(okurigana.chars().next()?);
+    (!stem.is_empty()).then(|| (format!("{stem}{consonant}"), okurigana))
 }
 
 enum Registration<'a> {

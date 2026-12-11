@@ -135,9 +135,6 @@ fn strip_modifier<'a>(name: &'a str, mods: &mut Modifiers) -> Option<&'a str> {
         "M-" => &mut mods.cmd,
         _ => return None,
     };
-    if rest.is_empty() {
-        return None;
-    }
     *flag = true;
     Some(rest)
 }

@@ -60,7 +60,7 @@ fn handled(commit: &str) -> Response {
 }
 
 fn preedit(s: &Session) -> String {
-    s.view().preedit_text()
+    s.view().preedit.iter().map(|p| p.text.as_str()).collect()
 }
 
 fn typed(notation: &str) -> String {

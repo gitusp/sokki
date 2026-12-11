@@ -1,11 +1,6 @@
 import AppKit
 import SokkiKit
 
-/// The text of the label in front of candidate `row` of `list`.
-func label(for row: Int, of list: CandidateList) -> String {
-    list.labels[row]
-}
-
 /// The candidate window: one page of candidates with labels, the selected one highlighted, and
 /// the page number. One per process, since only one client has focus at a time.
 final class CandidatePanel {
@@ -61,7 +56,7 @@ final class CandidatePanel {
     func show(_ list: CandidateList, below line: NSRect, clientLevel: CGWindowLevel) {
         panel.level = NSWindow.Level(max(Int(clientLevel) + 1, NSWindow.Level.popUpMenu.rawValue))
         let views = list.items.enumerated().map { row, item in
-            CandidateRow(label: label(for: row, of: list), text: item, selected: row == Int(list.selected))
+            CandidateRow(label: list.labels[row], text: item, selected: row == Int(list.selected))
         }
         rows.setViews(views, in: .top)
         for view in views {

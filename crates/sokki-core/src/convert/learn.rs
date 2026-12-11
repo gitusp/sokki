@@ -8,7 +8,7 @@ use super::grammar::{Grammar, consonant, is_hiragana};
 use super::history::{History, Learned, Lesson, Okuri};
 use super::lattice::Kana;
 use super::rank::{Filling, Rank};
-use crate::dict::{PosId, SystemDict};
+use crate::dict::SystemDict;
 use crate::kana::chars;
 
 const SAME_FORM_DISCOUNT: i32 = 900;
@@ -208,7 +208,7 @@ pub(crate) struct Lookup<'a> {
 }
 
 impl Lookup<'_> {
-    pub fn apply(&self, fillings: &mut Vec<Filling>, rid: PosId) {
+    pub fn apply(&self, fillings: &mut Vec<Filling>) {
         let history = self.history;
         if history.is_empty() {
             return;
@@ -220,13 +220,13 @@ impl Lookup<'_> {
         let okuri_key = self.okuri.map(|k| {
             let mut key: String = rc[..k].iter().collect();
             key.push(consonant(rc[k]));
-            (key, rc[k..].iter().collect::<String>())
+            (k, key, rc[k..].iter().collect::<String>())
         });
         let best = |a: (Option<Rank>, i32), b: (Option<Rank>, i32)| (a.0.max(b.0), a.1.max(b.1));
         for f in fillings.iter_mut() {
             let mut got = (None, 0);
             match &okuri_key {
-                Some((key, tail)) => {
+                Some((okuri, key, tail)) => {
                     // With one okurigana kana typed, 厚か is 厚かましい (あつk) or 厚かった
                     // (あつi), so the dictionary form's headword counts too.
                     let stem = stem_of(&f.surface, tail).filter(|_| history.has_okuri_ari());
@@ -237,7 +237,7 @@ impl Lookup<'_> {
                                 self.dict,
                                 self.reading,
                                 &f.surface,
-                                self.okuri.unwrap_or(0),
+                                *okuri,
                             ),
                         );
                         for (k, word) in heads {
@@ -245,12 +245,9 @@ impl Lookup<'_> {
                         }
                     }
                 }
-                None => match ari_unit(self.reading, &f.surface) {
-                    None => {
-                        let entries = history.nasi(self.reading);
-                        got = judge.judge(entries, &f.surface, None, self.unit, self.reading);
-                    }
-                    Some(a) => {
+                None => {
+                    let ari = ari_unit(self.reading, &f.surface);
+                    if let Some(a) = &ari {
                         let dictionary_head = history.has_okuri_ari().then(|| {
                             self.grammar.dictionary_head(
                                 self.dict,
@@ -268,13 +265,13 @@ impl Lookup<'_> {
                                 judge.judge(entries, &word, Some(a.kana), false, &a.key),
                             );
                         }
-                        if self.unit {
-                            let entries = history.nasi(self.reading);
-                            let g = judge.judge(entries, &f.surface, None, true, self.reading);
-                            got = best(got, g);
-                        }
                     }
-                },
+                    if ari.is_none() || self.unit {
+                        let entries = history.nasi(self.reading);
+                        let g = judge.judge(entries, &f.surface, None, self.unit, self.reading);
+                        got = best(got, g);
+                    }
+                }
             }
             (f.learned, f.discount) = got;
         }
@@ -282,11 +279,10 @@ impl Lookup<'_> {
             return;
         }
         let (entries, tail, head) = match &okuri_key {
-            Some((key, tail)) => (history.ari(key), tail.as_str(), key.as_str()),
+            Some((_, key, tail)) => (history.ari(key), tail.as_str(), key.as_str()),
             None => (history.nasi(self.reading), "", self.reading),
         };
         let cost = fillings.first().map_or(0, |f| f.cost);
-        let mut committed_kana: Vec<Filling> = Vec::new();
         for e in entries {
             let forms = [tail.to_string(), chars::hira_to_kata(tail)];
             let Some((full, kana)) = forms.iter().find_map(|tail| {
@@ -295,18 +291,16 @@ impl Lookup<'_> {
             }) else {
                 continue;
             };
-            let spelled = |f: &Filling| f.surface == full;
-            if fillings.iter().any(spelled) || committed_kana.iter().any(spelled) {
+            if fillings.iter().any(|f| f.surface == full) {
                 continue;
             }
             let (learned, discount) =
                 judge.judge(entries, &e.word, tail.chars().next(), true, head);
-            committed_kana.push(Filling {
+            fillings.push(Filling {
                 learned,
                 discount,
-                ..Filling::unspelled(full, rid, cost, Some(kana))
+                ..Filling::unspelled(full, self.dict.unknown_id(), cost, Some(kana))
             });
         }
-        fillings.append(&mut committed_kana);
     }
 }

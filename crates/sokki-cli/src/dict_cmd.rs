@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -69,9 +69,8 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
     std::fs::create_dir_all(&paths.data_dir).map_err(io_error(&paths.data_dir))?;
     let tmp = out.with_extension(format!("dict.{}.tmp", std::process::id()));
     let write = || -> Result<dict::BuildStats, String> {
-        let mut w = BufWriter::new(File::create(&tmp).map_err(io_error(&tmp))?);
-        let stats = dict::build(&src, &mut w).map_err(|e| e.to_string())?;
-        let file = w.into_inner().map_err(|e| io_error(&tmp)(e.into_error()))?;
+        let mut file = File::create(&tmp).map_err(io_error(&tmp))?;
+        let stats = dict::build(&src, &mut file).map_err(|e| e.to_string())?;
         file.sync_all().map_err(io_error(&tmp))?;
         std::fs::rename(&tmp, &out).map_err(io_error(&out))?;
         Ok(stats)

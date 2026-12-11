@@ -15,7 +15,8 @@ use std::sync::Arc;
 use fst::automaton::{Automaton, Str};
 use fst::{IntoStreamer, Streamer};
 
-/// A Mozc part-of-speech id from `id.def`. 0 is BOS/EOS.
+/// A Mozc part-of-speech id from `id.def`. 0 is BOS/EOS. A `SystemDict` gives only ids below
+/// its `pos_count`, and its lookups by id take only those.
 pub type PosId = u16;
 
 // `system.dict` layout. All integers are little-endian.
@@ -192,28 +193,6 @@ impl Automaton for MaxChars {
     }
 }
 
-/// Calls `f(end, range)` for every key of `fst` that is a prefix of `text`, where `end` is the
-/// key's byte length and `range` is the run its value `first << 16 | count` packs.
-fn for_each_key_prefix(
-    fst: &fst::raw::Fst<SectionBytes>,
-    text: &str,
-    mut f: impl FnMut(usize, Range<usize>),
-) {
-    let mut node = fst.root();
-    let mut out = fst::raw::Output::zero();
-    for (i, &byte) in text.as_bytes().iter().enumerate() {
-        let Some(t) = node.find_input(byte) else {
-            return;
-        };
-        let t = node.transition(t);
-        out = out.cat(t.out);
-        node = fst.node(t.addr);
-        if node.is_final() {
-            f(i + 1, run(out.cat(node.final_output()).value()));
-        }
-    }
-}
-
 fn name_ranges(b: &[u8], names: Range<usize>) -> Result<Vec<Range<usize>>, DictError> {
     let mut ranges = Vec::new();
     let mut start = names.start;
@@ -327,9 +306,21 @@ impl SystemDict {
     /// Calls `f(end, entry)` for every entry whose reading is a prefix of `text`, where `end`
     /// is the byte length of that reading.
     pub fn for_each_prefix<'a>(&'a self, text: &str, mut f: impl FnMut(usize, Entry<'a>)) {
-        for_each_key_prefix(&self.index, text, |end, run| {
-            run.filter_map(|k| self.entry(k)).for_each(|e| f(end, e));
-        });
+        let mut node = self.index.root();
+        let mut out = fst::raw::Output::zero();
+        for (i, &byte) in text.as_bytes().iter().enumerate() {
+            let Some(t) = node.find_input(byte) else {
+                return;
+            };
+            let t = node.transition(t);
+            out = out.cat(t.out);
+            node = self.index.node(t.addr);
+            if node.is_final() {
+                run(out.cat(node.final_output()).value())
+                    .filter_map(|k| self.entry(k))
+                    .for_each(|e| f(i + 1, e));
+            }
+        }
     }
 
     /// Calls `f(rest, entry)` for every entry whose reading is `prefix` followed by a
@@ -391,39 +382,31 @@ impl SystemDict {
         std::str::from_utf8(bytes).ok()
     }
 
-    fn id(&self, id: PosId) -> usize {
-        if usize::from(id) < self.pos_count {
-            usize::from(id)
-        } else {
-            0
-        }
-    }
-
     /// Cost of connecting a node whose right id is `rid` to a node whose left id is `lid`.
     pub fn connection(&self, rid: PosId, lid: PosId) -> i32 {
-        let cell = self.id(rid) * self.pos_count + self.id(lid);
+        let cell = usize::from(rid) * self.pos_count + usize::from(lid);
         u16_at(self.data(), self.matrix.start + cell * 2) as i16 as i32
     }
 
     /// Whether Mozc's `segmenter.def` puts a bunsetsu boundary between `rid` and `lid`.
     pub fn is_boundary(&self, rid: PosId, lid: PosId) -> bool {
-        let cell = self.id(rid) * self.pos_count + self.id(lid);
+        let cell = usize::from(rid) * self.pos_count + usize::from(lid);
         self.data()[self.boundary.start + cell / 8] & (1 << (cell % 8)) != 0
     }
 
     /// `boundary.def` PREFIX penalty for a bunsetsu that starts with `lid`.
     pub fn prefix_penalty(&self, lid: PosId) -> i32 {
-        u16_at(self.data(), self.penalties.start + self.id(lid) * 4).into()
+        u16_at(self.data(), self.penalties.start + usize::from(lid) * 4).into()
     }
 
     /// `boundary.def` SUFFIX penalty for a bunsetsu that ends with `rid`.
     pub fn suffix_penalty(&self, rid: PosId) -> i32 {
-        u16_at(self.data(), self.penalties.start + self.id(rid) * 4 + 2).into()
+        u16_at(self.data(), self.penalties.start + usize::from(rid) * 4 + 2).into()
     }
 
     /// The `id.def` name of `id`, as `動詞,自立,*,*,五段・カ行イ音便,連用タ接続,*`.
     pub fn pos_name(&self, id: PosId) -> &str {
-        let range = self.pos_names[self.id(id)].clone();
+        let range = self.pos_names[usize::from(id)].clone();
         std::str::from_utf8(&self.data()[range]).unwrap_or_default()
     }
 
@@ -438,11 +421,8 @@ impl SystemDict {
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", std::process::id()));
-    let tmp = dir.join(name);
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(format!(".{}.tmp", std::process::id()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -458,10 +438,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 pub(crate) fn lock(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".lock");
-    let lock = path.with_file_name(name);
-    std::fs::create_dir_all(lock.parent().unwrap_or(Path::new(".")))?;
+    let mut lock = path.as_os_str().to_os_string();
+    lock.push(".lock");
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
     let file = std::fs::File::options()
         .create(true)
         .append(true)

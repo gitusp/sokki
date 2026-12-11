@@ -51,19 +51,12 @@ pub(crate) struct Node<'a> {
     pub kana: Option<Kana>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum End {
-    Bunsetsu,
-    Okurigana,
-}
-
 pub(crate) struct Frame {
     pub from: usize,
     pub len: usize,
     pub left: PosId,
-    pub end: End,
     pub cut: Option<usize>,
-    pub stem_end: usize,
+    pub okuri: Option<usize>,
 }
 
 struct Partial {
@@ -99,6 +92,7 @@ impl<'a> Lattice<'a> {
             starts[node.start].push(k);
             ends[node.end].push(k);
         }
+        debug_assert!(starts[frame.from..frame.len].iter().all(|s| !s.is_empty()));
         let m = nodes.len();
         let mut lattice = Lattice {
             dict,
@@ -130,10 +124,10 @@ impl<'a> Lattice<'a> {
     }
 
     fn right_cost(&self, node: &Node) -> i32 {
-        match self.frame.end {
-            End::Okurigana if node.runs_on => 0,
-            End::Okurigana => self.grammar.follow(node.rid),
-            End::Bunsetsu => self.dict.connection(node.rid, 0) + self.dict.suffix_penalty(node.rid),
+        match self.frame.okuri {
+            Some(_) if node.runs_on => 0,
+            Some(_) => self.grammar.follow(node.rid),
+            None => self.dict.connection(node.rid, 0) + self.dict.suffix_penalty(node.rid),
         }
     }
 
@@ -170,10 +164,8 @@ impl<'a> Lattice<'a> {
             let mut best_by_lid = Cheapest::default();
             if pos < self.frame.len {
                 for &q in &self.starts[pos] {
-                    if self.bwd[q] < INFINITE {
-                        let node = &self.nodes[q];
-                        best_by_lid.offer(node.lid, node.cost + self.bwd[q], q);
-                    }
+                    let node = &self.nodes[q];
+                    best_by_lid.offer(node.lid, node.cost + self.bwd[q], q);
                 }
             }
             let mut by_rid: HashMap<PosId, (i32, usize)> = HashMap::new();
@@ -200,7 +192,7 @@ impl<'a> Lattice<'a> {
     pub fn best_path(&self) -> (Vec<usize>, i32) {
         let mut best = (INFINITE, NONE);
         for &q in &self.starts[self.frame.from] {
-            if self.fwd[q] < INFINITE && self.bwd[q] < INFINITE {
+            if self.fwd[q] < INFINITE {
                 let cost = self.fwd[q] + self.bwd[q];
                 if cost < best.0 {
                     best = (cost, q);
@@ -218,7 +210,7 @@ impl<'a> Lattice<'a> {
                     continue;
                 }
                 for &q in &self.starts[pos] {
-                    if self.bwd[q] >= INFINITE || !self.boundary(p, q) {
+                    if !self.boundary(p, q) {
                         continue;
                     }
                     let (a, b) = (&self.nodes[p], &self.nodes[q]);
@@ -292,14 +284,14 @@ impl<'a> Lattice<'a> {
                         parent: i,
                         node: q,
                         cost: cost + self.dict.connection(prev_rid, node.lid) + node.cost,
-                        stem_words: stem_words + usize::from(node.start < self.frame.stem_end),
+                        stem_words: stem_words
+                            + usize::from(self.frame.okuri.is_none_or(|k| node.start < k)),
                     });
                 }
             }
         }
         let mut done: Vec<(i32, usize)> = at[e - s]
             .iter()
-            .filter(|&&i| self.bwd[arena[i].node] < INFINITE)
             .map(|&i| (arena[i].cost + self.bwd[arena[i].node], i))
             .collect();
         done.sort_unstable();

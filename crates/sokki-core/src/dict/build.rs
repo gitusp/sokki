@@ -293,7 +293,7 @@ fn boundary_table(text: &str, names: &[&str]) -> Result<Vec<u8>, DictError> {
         sides.push((side(left)?, side(right)?));
     }
 
-    let words = results.len().div_ceil(64).max(1);
+    let words = results.len().div_ceil(64);
     let mut left = vec![0u64; n * words];
     let mut right = vec![0u64; n * words];
     for (k, (l, r)) in sides.iter().enumerate() {

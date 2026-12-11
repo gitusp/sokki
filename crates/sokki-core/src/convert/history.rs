@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,8 +20,6 @@ pub struct History {
     count: usize,
     last_stamp: u64,
     cap: usize,
-    legacy: Vec<Legacy>,
-    from_v1: bool,
     changes: Vec<Change>,
 }
 
@@ -38,14 +36,6 @@ enum Change {
         ends: Option<Vec<usize>>,
         stamp: u64,
     },
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Legacy {
-    pub prev: String,
-    pub reading: String,
-    pub surface: String,
-    pub stamp: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,8 +88,6 @@ impl History {
             count: 0,
             last_stamp: 0,
             cap,
-            legacy: Vec::new(),
-            from_v1: false,
             changes: Vec::new(),
         }
     }
@@ -113,24 +101,10 @@ impl History {
             Err(e) => return Err(e),
         };
         let mut history = History::default();
-        let mut unigrams: Vec<Legacy> = Vec::new();
-        let mut bigrams: Vec<Legacy> = Vec::new();
-        for line in text.lines().filter(|l| !l.starts_with('#')) {
+        for line in text.lines() {
             let fields: Vec<String> = line.split('\t').map(unescape).collect();
             let stamp = fields.last().and_then(|f| f.parse::<u64>().ok());
             match (fields.first().map(String::as_str), fields.len(), stamp) {
-                (Some("u"), 8, Some(stamp)) => unigrams.push(Legacy {
-                    prev: String::new(),
-                    reading: fields[1].clone(),
-                    surface: fields[2].clone(),
-                    stamp,
-                }),
-                (Some("b"), 6, Some(stamp)) => bigrams.push(Legacy {
-                    prev: fields[1].clone(),
-                    reading: fields[2].clone(),
-                    surface: fields[3].clone(),
-                    stamp,
-                }),
                 (Some("n"), 5, Some(stamp)) => {
                     let lesson = Lesson {
                         key: fields[1].clone(),
@@ -174,68 +148,40 @@ impl History {
                 _ => {}
             }
         }
-        history.from_v1 = !unigrams.is_empty() || !bigrams.is_empty();
-        // Format 1 kept the last use of a surface twice: once for the reading, and once more
-        // with the bunsetsu before it, at the same time.
-        let paired: HashSet<(u64, &str, &str)> = bigrams
-            .iter()
-            .map(|b| (b.stamp, b.reading.as_str(), b.surface.as_str()))
-            .collect();
-        unigrams.retain(|u| !paired.contains(&(u.stamp, u.reading.as_str(), u.surface.as_str())));
-        let mut legacy = bigrams;
-        legacy.append(&mut unigrams);
-        legacy.sort_by_key(|l| l.stamp);
-        history.legacy = legacy;
         Ok(history)
-    }
-
-    pub(crate) fn take_legacy(&mut self) -> Vec<Legacy> {
-        std::mem::take(&mut self.legacy)
     }
 
     /// Writes `history.tsv` as it is on disk now, with what this history learned, forgot and
     /// resegmented since it was read or last saved applied in order. What another process saved
     /// stays, and this history holds it from then on. A lock on `history.tsv.lock` keeps other
     /// saves out from the read to the write. The write is atomic: a temporary file in the same
-    /// directory, then a rename. A format 1 file is first copied to `history.tsv.v1.bak`,
-    /// unless a backup is already there.
+    /// directory, then a rename.
     pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
         let _lock = lock(path)?;
         let mut history = History::load(path)?;
-        if history.from_v1 {
-            let mut name = path.file_name().unwrap_or_default().to_os_string();
-            name.push(".v1.bak");
-            let backup = path.with_file_name(name);
-            if !backup.exists() {
-                std::fs::copy(path, &backup)?;
-            }
-        }
         history.cap = self.cap;
         for change in &self.changes {
             history.apply(change.clone());
         }
         history.write(path)?;
         history.last_stamp = history.last_stamp.max(self.last_stamp);
-        history.legacy.clear();
         *self = history;
         Ok(())
     }
 
     fn write(&self, path: &Path) -> std::io::Result<()> {
         let mut lines: Vec<(u64, String)> = Vec::with_capacity(self.count);
-        for (key, entries) in &self.nasi {
+        for (key, entries) in self.nasi.iter().chain(&self.ari) {
             for e in entries {
-                let fields = ["n", key, &e.word, &e.prev, &e.stamp.to_string()];
-                lines.push((e.stamp, join(&fields)));
-            }
-        }
-        for (key, entries) in &self.ari {
-            for e in entries {
-                let Some(okuri) = &e.okuri else { continue };
-                let kana = okuri.kana.to_string();
                 let stamp = e.stamp.to_string();
-                let fields = ["a", key, &e.word, &e.prev, &kana, &okuri.head, &stamp];
-                lines.push((e.stamp, join(&fields)));
+                let line = match &e.okuri {
+                    None => join(&["n", key, &e.word, &e.prev, &stamp]),
+                    Some(okuri) => {
+                        let kana = okuri.kana.to_string();
+                        join(&["a", key, &e.word, &e.prev, &kana, &okuri.head, &stamp])
+                    }
+                };
+                lines.push((e.stamp, line));
             }
         }
         for (reading, reseg) in &self.resegs {

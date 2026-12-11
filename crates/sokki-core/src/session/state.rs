@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::convert::{Candidate, Committed, Context, Request, Segment, Taught};
 use crate::dates;
 use crate::kana::{Fed, Rule, chars};
@@ -5,9 +7,8 @@ use crate::key::{Key, KeyEvent};
 use crate::keymap::{self, Action, CandidateLabels};
 use crate::view::{CandidateList, PreeditSpan, SpanStyle, View};
 
-use super::{Engine, InputMode, Response};
+use super::{Engine, InputMode, Response, Session};
 
-#[derive(Debug)]
 pub(super) enum State {
     Idle {
         romaji: String,
@@ -20,13 +21,10 @@ pub(super) enum State {
     Registering(Box<Registering>),
 }
 
-#[derive(Debug)]
 pub(super) struct Registering {
     outer: Converting,
     word: String,
-    inner: State,
-    mode: InputMode,
-    context: Context,
+    inner: Session,
 }
 
 impl Default for State {
@@ -41,15 +39,7 @@ impl Default for State {
 pub(super) struct Composing {
     kana: String,
     romaji: String,
-    okuri: Okuri,
-}
-
-#[derive(Debug, Default)]
-enum Okuri {
-    #[default]
-    None,
-    Pending,
-    Kana(String),
+    okuri: Option<String>,
 }
 
 #[derive(Debug)]
@@ -84,11 +74,9 @@ enum Form {
 
 /// A character typed with no Ctrl, Alt, or Cmd. Its case carries Shift.
 fn plain_char(ev: KeyEvent) -> Option<char> {
-    match keymap::normalize(ev) {
-        KeyEvent {
-            key: Key::Char(c),
-            mods,
-        } if mods == Default::default() && !c.is_control() => Some(c),
+    let m = ev.mods;
+    match ev.key {
+        Key::Char(c) if !(m.ctrl || m.alt || m.cmd || c.is_control()) => Some(c),
         _ => None,
     }
 }
@@ -102,7 +90,7 @@ fn inserted_char(ev: KeyEvent) -> Option<char> {
 }
 
 pub(super) struct Step<'a> {
-    engine: &'a Engine,
+    engine: &'a Arc<Engine>,
     mode: &'a mut InputMode,
     context: &'a mut Context,
     pub(super) out: Response,
@@ -110,7 +98,7 @@ pub(super) struct Step<'a> {
 
 impl<'a> Step<'a> {
     pub(super) fn new(
-        engine: &'a Engine,
+        engine: &'a Arc<Engine>,
         mode: &'a mut InputMode,
         context: &'a mut Context,
     ) -> Self {
@@ -154,11 +142,7 @@ impl<'a> Step<'a> {
     pub(super) fn set_mode(&mut self, state: State, mode: InputMode) -> State {
         match state {
             State::Registering(mut r) => {
-                let inner = std::mem::take(&mut r.inner);
-                let mut step = Step::new(self.engine, &mut r.mode, &mut r.context);
-                let inner = step.set_mode(inner, mode);
-                let commit = step.out.commit;
-                r.inner = inner;
+                let commit = r.inner.set_mode(mode).commit;
                 r.word.push_str(&commit);
                 State::Registering(r)
             }
@@ -289,7 +273,7 @@ impl<'a> Step<'a> {
                 self.commit_composing(c, form);
                 *self.mode = InputMode::ZenkakuAscii;
             }
-            Some(Action::StartComposing) if matches!(c.okuri, Okuri::None) => {
+            Some(Action::StartComposing) if c.okuri.is_none() => {
                 self.commit_composing(c, form);
                 return State::Composing(Composing::default());
             }
@@ -307,7 +291,7 @@ impl<'a> Step<'a> {
             _ => match typed {
                 Some(ch) => {
                     return match self.shifted(ch) {
-                        Some(base) if matches!(c.okuri, Okuri::None) => self.start_okuri(c, base),
+                        Some(base) if c.okuri.is_none() => self.start_okuri(c, base),
                         Some(base) => self.feed_composing(c, base),
                         None => self.feed_composing(c, ch),
                     };
@@ -415,18 +399,15 @@ impl<'a> Step<'a> {
         State::Registering(Box::new(Registering {
             outer: v,
             word: String::new(),
-            inner: State::default(),
-            mode: *self.mode,
-            context: Context::default(),
+            inner: Session {
+                mode: *self.mode,
+                ..Session::new(Arc::clone(self.engine))
+            },
         }))
     }
 
     fn registering(&mut self, mut r: Box<Registering>, ev: KeyEvent) -> State {
-        let inner = std::mem::take(&mut r.inner);
-        let mut step = Step::new(self.engine, &mut r.mode, &mut r.context);
-        let inner = step.key(inner, ev);
-        let Response { handled, commit } = step.out;
-        r.inner = inner;
+        let Response { handled, commit } = r.inner.handle_key(ev);
         r.word.push_str(&commit);
         if handled {
             return State::Registering(r);
@@ -496,8 +477,7 @@ impl<'a> Step<'a> {
         let typed = format!("{}{base}", c.romaji);
         if let Some((rule, at)) = kana.get(&typed).and_then(|r| Some((r, r.okuri?))) {
             c.kana.push_str(&rule.hira[..at]);
-            c.okuri = Okuri::Pending;
-            c.push(&rule.hira[at..]);
+            c.okuri = Some(rule.hira[at..].to_string());
             c.romaji.clone_from(&rule.remain);
             return self.convert(c);
         }
@@ -507,7 +487,7 @@ impl<'a> Step<'a> {
         if !kana.continues(&c.romaji, base) {
             self.flush_composing(&mut c);
         }
-        c.okuri = Okuri::Pending;
+        c.okuri = Some(String::new());
         self.feed_composing(c, base)
     }
 
@@ -515,21 +495,21 @@ impl<'a> Step<'a> {
         let fed_from = c.kana.len();
         for fed in self.engine.kana.feed(&mut c.romaji, ch) {
             match fed {
-                Fed::Kana(rule) => c.push(&rule.hira),
-                Fed::Raw(raw) => c.push(raw.encode_utf8(&mut [0; 4])),
+                Fed::Kana(rule) => c.tail().push_str(&rule.hira),
+                Fed::Raw(raw) => c.tail().push(raw),
             }
         }
         let triggers = &self.engine.config.convert_triggers;
-        match c.okuri {
-            Okuri::Kana(_) => self.convert(c),
-            Okuri::None => match c.kana[fed_from..].chars().next_back() {
+        match c.okuri.as_deref() {
+            Some("") => State::Composing(c),
+            Some(_) => self.convert(c),
+            None => match c.kana[fed_from..].chars().next_back() {
                 Some(t) if triggers.contains(t) && c.kana.len() > t.len_utf8() => {
                     c.kana.pop();
                     self.start_conversion(c.kana, None, c.romaji, Some(t))
                 }
                 _ => State::Composing(c),
             },
-            Okuri::Pending => State::Composing(c),
         }
     }
 
@@ -539,14 +519,11 @@ impl<'a> Step<'a> {
             romaji,
             okuri,
         } = c;
-        let okuri_at = match okuri {
-            Okuri::Kana(okuri) => {
-                let at = reading.chars().count();
-                reading.push_str(&okuri);
-                Some(at)
-            }
-            Okuri::None | Okuri::Pending => None,
-        };
+        let okuri_at = okuri.filter(|okuri| !okuri.is_empty()).map(|okuri| {
+            let at = reading.chars().count();
+            reading.push_str(&okuri);
+            at
+        });
         self.start_conversion(reading, okuri_at, romaji, None)
     }
 
@@ -585,7 +562,7 @@ impl<'a> Step<'a> {
             converter,
             now,
             ..
-        } = self.engine;
+        } = self.engine.as_ref();
         let dates = dates::candidates(&config.date_formats, &config.time_formats, &text, now());
         let mut segment = converter.convert_abbrev(&text, self.context.left());
         segment.candidates.retain(|c| !dates.contains(&c.surface));
@@ -667,16 +644,14 @@ impl<'a> Step<'a> {
 
     fn flush_composing(&self, c: &mut Composing) {
         if let Some(rule) = self.engine.kana.flush(&mut c.romaji) {
-            c.push(&rule.hira);
+            c.tail().push_str(&rule.hira);
         }
     }
 
     fn commit_composing(&mut self, mut c: Composing, form: Form) {
         self.flush_composing(&mut c);
         let mut text = c.kana;
-        if let Okuri::Kana(okuri) = c.okuri {
-            text.push_str(&okuri);
-        }
+        text.push_str(c.okuri.as_deref().unwrap_or_default());
         self.commit_direct(&form.convert(&text));
     }
 
@@ -777,35 +752,19 @@ impl Form {
 }
 
 impl Composing {
-    fn push(&mut self, text: &str) {
-        match &mut self.okuri {
-            Okuri::None => self.kana.push_str(text),
-            Okuri::Pending if text.is_empty() => {}
-            Okuri::Pending => self.okuri = Okuri::Kana(text.to_string()),
-            Okuri::Kana(okuri) => okuri.push_str(text),
-        }
+    fn tail(&mut self) -> &mut String {
+        self.okuri.as_mut().unwrap_or(&mut self.kana)
     }
 
     fn backspace(mut self) -> State {
         if self.romaji.pop().is_none() {
-            match &mut self.okuri {
-                Okuri::None => {
-                    self.kana.pop();
-                }
-                Okuri::Pending => {}
-                Okuri::Kana(okuri) => {
-                    okuri.pop();
-                    if okuri.is_empty() {
-                        self.okuri = Okuri::Pending;
-                    }
-                }
-            }
+            self.tail().pop();
         }
-        if self.romaji.is_empty() && matches!(self.okuri, Okuri::Pending) {
-            self.okuri = Okuri::None;
+        if self.romaji.is_empty() && self.okuri.as_deref() == Some("") {
+            self.okuri = None;
         }
         match self.okuri {
-            Okuri::None if self.kana.is_empty() && self.romaji.is_empty() => State::default(),
+            None if self.kana.is_empty() && self.romaji.is_empty() => State::default(),
             _ => State::Composing(self),
         }
     }
@@ -961,10 +920,10 @@ impl Converting {
                 let stem = char_slice(&self.reading, 0, at).len();
                 (
                     self.reading[..stem].to_string(),
-                    Okuri::Kana(self.reading[stem..].to_string()),
+                    Some(self.reading[stem..].to_string()),
                 )
             }
-            Source::Kana { okuri: None } => (self.reading, Okuri::None),
+            Source::Kana { okuri: None } => (self.reading, None),
         };
         State::Composing(Composing {
             kana,
@@ -1051,13 +1010,9 @@ impl State {
             State::Idle { romaji } => (vec![input(romaji.clone())], romaji.chars().count(), None),
             State::Composing(c) => {
                 let mut text = format!("▽{}", form.convert(&c.kana));
-                match &c.okuri {
-                    Okuri::None => {}
-                    Okuri::Pending => text.push('*'),
-                    Okuri::Kana(okuri) => {
-                        text.push('*');
-                        text.push_str(&form.convert(okuri));
-                    }
+                if let Some(okuri) = &c.okuri {
+                    text.push('*');
+                    text.push_str(&form.convert(okuri));
                 }
                 text.push_str(&c.romaji);
                 let cursor = text.chars().count();
@@ -1086,7 +1041,7 @@ impl State {
                 (spans, cursor, None)
             }
             State::Registering(r) => {
-                let inner = r.inner.view(r.mode, labels);
+                let inner = r.inner.view();
                 let prompt = format!("[{}: {}", r.outer.focused_reading(form), r.word);
                 let width = prompt.chars().count() + inner.cursor;
                 let mut focused = vec![input(prompt)];
@@ -1111,7 +1066,7 @@ impl State {
 
     pub(super) fn mode(&self, outer: InputMode) -> InputMode {
         match self {
-            State::Registering(r) => r.inner.mode(r.mode),
+            State::Registering(r) => r.inner.mode(),
             _ => outer,
         }
     }

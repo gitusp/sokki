@@ -19,7 +19,7 @@ impl Dirs {
 
     fn engine(&self) -> Result<SokkiEngine, EngineError> {
         let dir = |d: &str| self.0.join(d).to_string_lossy().into_owned();
-        SokkiEngine::with_dirs(dir("config"), dir("data"), dir("cache"))
+        SokkiEngine::with_dirs(dir("config"), dir("data"))
     }
 }
 

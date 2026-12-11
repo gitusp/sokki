@@ -128,15 +128,11 @@ impl SokkiEngine {
 
     /// Loads from explicit directories instead of the XDG ones, for tests.
     #[uniffi::constructor]
-    pub fn with_dirs(
-        config_dir: String,
-        data_dir: String,
-        cache_dir: String,
-    ) -> Result<Self, EngineError> {
+    pub fn with_dirs(config_dir: String, data_dir: String) -> Result<Self, EngineError> {
         Self::load(&Paths {
             config_dir: config_dir.into(),
             data_dir: data_dir.into(),
-            cache_dir: cache_dir.into(),
+            cache_dir: Default::default(),
         })
     }
 
@@ -158,7 +154,7 @@ impl SokkiEngine {
             E::Dict { .. } => EngineError::Dictionary {
                 message: e.to_string(),
             },
-            E::History { .. } | E::UserDict { .. } => EngineError::UserData {
+            E::UserData { .. } => EngineError::UserData {
                 message: e.to_string(),
             },
         })?;

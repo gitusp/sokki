@@ -40,9 +40,3 @@ pub struct CandidateList {
     pub page: usize,
     pub pages: usize,
 }
-
-impl View {
-    pub fn preedit_text(&self) -> String {
-        self.preedit.iter().map(|s| s.text.as_str()).collect()
-    }
-}

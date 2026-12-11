@@ -17,12 +17,9 @@ Every command takes --data-dir <dir> to read system.dict, history.tsv and user-d
 <dir> instead of $XDG_DATA_HOME/sokki.";
 
 fn main() -> ExitCode {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let command = if args.is_empty() {
-        String::new()
-    } else {
-        args.remove(0)
-    };
+    let mut args = std::env::args().skip(1);
+    let command = args.next().unwrap_or_default();
+    let args: Vec<String> = args.collect();
     let result = match command.as_str() {
         "dict" => dict_cmd::dict(args),
         "eval" => dict_cmd::eval(args),

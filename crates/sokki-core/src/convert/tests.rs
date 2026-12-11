@@ -156,7 +156,7 @@ fn the_kana_forms_connect_as_the_dictionary_word_spelled_that_way() {
     let conv = mini_converter();
     let reading = "かく";
     let mut words = Vec::new();
-    conv.dict().for_each_prefix(reading, |end, e| {
+    conv.dict.for_each_prefix(reading, |end, e| {
         if end == reading.len() {
             words.push((e.surface, e.rid));
         }
@@ -343,7 +343,7 @@ fn learning_never_lifts_a_word_out_of_its_tier() {
     choose(&conv, &mut ctx, "ます", None, "増す");
     let list = listed(&conv, START, "ます", None);
     assert_eq!(list[0], "鱒");
-    let words = conv.dict().skk_words("ます");
+    let words = conv.dict.skk_words("ます");
     let first_fallback = list.iter().find(|s| !words.contains(&s.as_str()));
     assert_eq!(first_fallback.map(String::as_str), Some("増す"), "{list:?}");
 
@@ -515,106 +515,6 @@ fn learning_survives_a_save_and_load() {
     );
     let abbrev = loaded.convert_abbrev("windows", START);
     assert_eq!(abbrev.candidates[0].surface, "windows");
-}
-
-const FORMAT_1: &str = "# sokki history 1
-u\tかく\t書く\t1\t1\t5000\t3\t100
-b\t絵を\tかく\t書く\t2\t100
-u\tかく\t描く\t1\t1\t5000\t1\t200
-u\tかんじ\t幹事\t1\t1\t5000\t1\t300
-u\twindows\twindows\t1\t1\t5000\t1\t400
-";
-
-#[test]
-fn a_format_1_history_is_learned_again_with_the_bunsetsu_before_each_choice() {
-    let dir = TempDir::new();
-    let path = dir.path().join("history.tsv");
-    std::fs::write(&path, FORMAT_1).unwrap();
-    let conv = Converter::new(
-        mini_dict(),
-        History::load(&path).unwrap(),
-        UserDict::default(),
-        None,
-    );
-    let picture = after(&conv, "え", "絵", "を");
-    assert_eq!(top(&conv, picture.left(), "かく", Some(1)), "書く");
-    assert_eq!(top(&conv, START, "かく", Some(1)), "描く", "the newest");
-    assert_eq!(top(&conv, START, "かんじ", None), "幹事");
-    let abbrev = conv.convert_abbrev("windows", START);
-    assert_eq!(abbrev.candidates[0].surface, "windows");
-}
-
-#[test]
-fn the_first_save_after_a_migration_keeps_the_format_1_file() {
-    let dir = TempDir::new();
-    let path = dir.path().join("history.tsv");
-    let backup = dir.path().join("history.tsv.v1.bak");
-    std::fs::write(&path, FORMAT_1).unwrap();
-    let conv = Converter::new(
-        mini_dict(),
-        History::load(&path).unwrap(),
-        UserDict::default(),
-        Some(files(&path)),
-    );
-    conv.save().unwrap();
-    assert_eq!(std::fs::read_to_string(&backup).unwrap(), FORMAT_1);
-    let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.starts_with("# sokki history 2\n"), "{saved}");
-
-    choose(&conv, &mut Context::default(), "かんじ", None, "漢字");
-    conv.save().unwrap();
-    assert_eq!(std::fs::read_to_string(&backup).unwrap(), FORMAT_1);
-    let loaded = Converter::new(
-        mini_dict(),
-        History::load(&path).unwrap(),
-        UserDict::default(),
-        None,
-    );
-    assert_eq!(top(&loaded, START, "かんじ", None), "漢字");
-    let picture = after(&loaded, "え", "絵", "を");
-    assert_eq!(top(&loaded, picture.left(), "かく", Some(1)), "書く");
-}
-
-#[test]
-fn a_migration_never_overwrites_a_backup() {
-    let dir = TempDir::new();
-    let path = dir.path().join("history.tsv");
-    let backup = dir.path().join("history.tsv.v1.bak");
-    std::fs::write(&path, FORMAT_1).unwrap();
-    std::fs::write(&backup, "an older backup\n").unwrap();
-    let conv = Converter::new(
-        mini_dict(),
-        History::load(&path).unwrap(),
-        UserDict::default(),
-        Some(files(&path)),
-    );
-    conv.save().unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&backup).unwrap(),
-        "an older backup\n"
-    );
-}
-
-#[test]
-fn a_format_2_history_saves_without_a_backup() {
-    let dir = TempDir::new();
-    let path = dir.path().join("history.tsv");
-    let conv = Converter::new(
-        mini_dict(),
-        History::default(),
-        UserDict::default(),
-        Some(files(&path)),
-    );
-    choose(&conv, &mut Context::default(), "かんじ", None, "幹事");
-    conv.save().unwrap();
-    let conv = Converter::new(
-        mini_dict(),
-        History::load(&path).unwrap(),
-        UserDict::default(),
-        Some(files(&path)),
-    );
-    conv.save().unwrap();
-    assert!(!dir.path().join("history.tsv.v1.bak").exists());
 }
 
 #[test]
@@ -974,7 +874,7 @@ fn a_reading_marked_off_whole_puts_the_words_skk_jisyo_lists_first() {
 fn what_skk_jisyo_does_not_list_comes_after_every_word_it_lists() {
     let conv = mini_converter();
     let list = listed(&conv, START, "ます", None);
-    let words = conv.dict().skk_words("ます");
+    let words = conv.dict.skk_words("ます");
     let fallback = position(&list, "増す");
     for word in list.iter().filter(|s| words.contains(&s.as_str())) {
         assert!(
