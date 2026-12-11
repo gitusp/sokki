@@ -696,21 +696,39 @@ impl Converter {
     }
 
     /// Registers `word` for `key`, a reading in hiragana or an abbrev text, in the user
-    /// dictionary. It is not learned: the commit that follows learns it as any other.
-    pub fn register(&self, key: &str, word: &str) {
+    /// dictionary, and gives the candidate it is. It is not learned: the commit that follows
+    /// learns it as any other. An empty word registers nothing.
+    pub fn register(&self, key: &str, word: &str) -> Option<Candidate> {
+        if word.is_empty() {
+            return None;
+        }
         self.user_dict().register(key, word);
+        Some(self.registered(word.to_string()))
     }
 
     /// Registers `word` for `reading` with okurigana from char `okuri` on, as SKK's okuri-ari
     /// entry: the stem and the consonant of the okurigana, as ほげr for ほげる. `word` stands for
-    /// the stem alone. Without a stem or okurigana there is nothing to register.
-    pub fn register_okuri(&self, reading: &str, okuri: usize, word: &str) {
-        let stem: String = reading.chars().take(okuri).collect();
-        let Some(kana) = reading.chars().nth(okuri).filter(|_| okuri > 0) else {
-            return;
-        };
+    /// the stem, so okurigana typed at its end is dropped once: 歩解る registers 歩解. The
+    /// candidate it gives ends with the okurigana. With no stem, no okurigana, or no word left,
+    /// it registers nothing.
+    pub fn register_okuri(&self, reading: &str, okuri: usize, word: &str) -> Option<Candidate> {
+        let stem = &reading[..reading.char_indices().nth(okuri)?.0];
+        let okurigana = &reading[stem.len()..];
+        let kana = okurigana.chars().next()?;
+        let word = word.strip_suffix(okurigana).unwrap_or(word);
+        if stem.is_empty() || word.is_empty() {
+            return None;
+        }
         self.user_dict()
-            .register_okuri(&okuri_key(&stem, kana), word);
+            .register_okuri(&okuri_key(stem, kana), word);
+        Some(self.registered(format!("{word}{okurigana}")))
+    }
+
+    fn registered(&self, surface: String) -> Candidate {
+        Candidate {
+            surface,
+            rid: self.dict.unknown_id(),
+        }
     }
 
     /// Writes the learning history, and the user dictionary when a registration changed it.

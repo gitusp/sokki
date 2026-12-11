@@ -131,16 +131,19 @@ impl Session {
             .view(self.mode, &self.engine.config.candidate_labels)
     }
 
+    /// The mode keys go in: while registering a word, the mode the word is typed in.
     pub fn mode(&self) -> InputMode {
-        self.mode
+        self.state.mode(self.mode)
     }
 
     /// Switches mode, as from a frontend's mode menu or the JIS kana and eisu keys.
-    /// Commits any composition first.
+    /// Commits any composition first. While registering a word, it switches the mode the word
+    /// is typed in, and the composition there joins the word.
     pub fn set_mode(&mut self, mode: InputMode) -> Response {
-        let response = self.flush();
-        self.mode = mode;
-        response
+        let state = std::mem::take(&mut self.state);
+        let mut step = Step::new(&self.engine, &mut self.mode, &mut self.context);
+        self.state = step.set_mode(state, mode);
+        step.out
     }
 
     /// Commits whatever is being composed, as when the text field loses focus.

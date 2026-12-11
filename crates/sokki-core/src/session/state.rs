@@ -16,6 +16,21 @@ pub(super) enum State {
     /// SKK's abbrev `▽`: the text as typed.
     Abbrev(String),
     Converting(Converting),
+    /// Registering a word for the focused bunsetsu of a `▼`.
+    Registering(Box<Registering>),
+}
+
+/// SKK's word registration. The user types the word with an input of its own, which keeps its
+/// own mode and left context and may register a word in turn.
+#[derive(Debug)]
+pub(super) struct Registering {
+    /// The `▼` to go back to, as it was. Its focused bunsetsu is what gets the word.
+    outer: Converting,
+    /// What the input inside has committed so far.
+    word: String,
+    inner: State,
+    mode: InputMode,
+    context: Context,
 }
 
 impl Default for State {
@@ -115,18 +130,18 @@ impl<'a> Step<'a> {
     }
 
     pub(super) fn key(&mut self, state: State, ev: KeyEvent) -> State {
-        match *self.mode {
-            InputMode::Ascii => self.ascii(ev),
-            InputMode::ZenkakuAscii => self.zenkaku(ev),
-            _ => match state {
-                State::Idle { romaji } => self.idle(romaji, ev),
-                State::Composing(c) => self.composing(c, ev),
-                State::Abbrev(text) => self.abbrev(text, ev),
-                State::Converting(v) => self.converting(v, ev),
-            },
+        match (state, *self.mode) {
+            (State::Registering(r), _) => self.registering(r, ev),
+            (_, InputMode::Ascii) => self.ascii(ev),
+            (_, InputMode::ZenkakuAscii) => self.zenkaku(ev),
+            (State::Idle { romaji }, _) => self.idle(romaji, ev),
+            (State::Composing(c), _) => self.composing(c, ev),
+            (State::Abbrev(text), _) => self.abbrev(text, ev),
+            (State::Converting(v), _) => self.converting(v, ev),
         }
     }
 
+    /// Commits whatever is being composed. A registration is dropped, and its `▼` commits.
     pub(super) fn flush(&mut self, state: State) {
         match state {
             State::Idle { mut romaji } => self.flush_romaji(&mut romaji),
@@ -135,6 +150,28 @@ impl<'a> Step<'a> {
             State::Converting(mut v) => {
                 self.commit_conversion(&v);
                 self.flush_romaji(&mut v.trailing_romaji);
+            }
+            State::Registering(r) => self.flush(State::Converting(r.outer)),
+        }
+    }
+
+    /// Switches the mode of the innermost registration, or with none the mode of the session.
+    /// What is being composed there commits first, into the word while registering.
+    pub(super) fn set_mode(&mut self, state: State, mode: InputMode) -> State {
+        match state {
+            State::Registering(mut r) => {
+                let inner = std::mem::take(&mut r.inner);
+                let mut step = Step::new(self.engine, &mut r.mode, &mut r.context);
+                let inner = step.set_mode(inner, mode);
+                let commit = step.out.commit;
+                r.inner = inner;
+                r.word.push_str(&commit);
+                State::Registering(r)
+            }
+            state => {
+                self.flush(state);
+                *self.mode = mode;
+                State::default()
             }
         }
     }
@@ -329,20 +366,13 @@ impl<'a> Step<'a> {
         let labels = &self.engine.config.candidate_labels;
         let page_size = labels.page_size();
         let label = plain_char(ev).and_then(|c| labels.chars().position(|label| label == c));
-        let action = match label {
-            Some(index) if v.window => {
-                if !v.try_pick(index, page_size) {
-                    return State::Converting(v);
-                }
-                if v.focus + 1 < v.segments.len() {
-                    Some(Action::FocusNext)
-                } else {
-                    Some(Action::Commit)
-                }
+        if let Some(index) = label.filter(|_| v.window) {
+            if !v.try_pick(index, page_size) {
+                return State::Converting(v);
             }
-            _ => self.action(keymap::Context::Converting, ev),
-        };
-        match action {
+            return self.next_or_commit(v);
+        }
+        match self.action(keymap::Context::Converting, ev) {
             Some(Action::NextCandidate) => v.step(1),
             Some(Action::PrevCandidate) => v.step(-1),
             Some(Action::FocusPrev) => v.move_focus(-1),
@@ -363,12 +393,86 @@ impl<'a> Step<'a> {
             }
             Some(Action::Cancel) if v.window => v.window = false,
             Some(Action::Cancel | Action::BackToComposing) => return v.into_composing(),
+            Some(Action::Register) => return self.start_registering(v),
             _ => {
                 self.commit_conversion(&v);
                 return self.idle(v.trailing_romaji, ev);
             }
         }
         State::Converting(v)
+    }
+
+    /// Moves to the next bunsetsu with the window closed, or after the last commits them all.
+    fn next_or_commit(&mut self, mut v: Converting) -> State {
+        if v.focus + 1 < v.segments.len() {
+            v.move_focus(1);
+            return State::Converting(v);
+        }
+        self.commit_conversion(&v);
+        State::Idle {
+            romaji: v.trailing_romaji,
+        }
+    }
+
+    /// A bunsetsu of okurigana alone has no stem to register a word for, and stays as it is.
+    fn start_registering(&mut self, v: Converting) -> State {
+        if !v.has_stem(&v.segments[v.focus].segment) {
+            return State::Converting(v);
+        }
+        State::Registering(Box::new(Registering {
+            outer: v,
+            word: String::new(),
+            inner: State::default(),
+            mode: *self.mode,
+            context: Context::default(),
+        }))
+    }
+
+    /// The key goes to the input inside first, and what it commits joins the word. A key it
+    /// passes on registers, cancels, or deletes back, or is typed into the word as the
+    /// application would insert it. Nothing reaches the application.
+    fn registering(&mut self, mut r: Box<Registering>, ev: KeyEvent) -> State {
+        let inner = std::mem::take(&mut r.inner);
+        let mut step = Step::new(self.engine, &mut r.mode, &mut r.context);
+        let inner = step.key(inner, ev);
+        let Response { handled, commit } = step.out;
+        r.inner = inner;
+        r.word.push_str(&commit);
+        if handled {
+            return State::Registering(r);
+        }
+        match self.action(keymap::Context::Registering, ev) {
+            Some(Action::Commit) => self.register(*r),
+            Some(Action::Cancel) => State::Converting(r.outer),
+            Some(Action::DeleteBack) => {
+                r.word.pop();
+                State::Registering(r)
+            }
+            _ => {
+                r.word.extend(inserted_char(ev));
+                State::Registering(r)
+            }
+        }
+    }
+
+    /// Registers the word and selects it in the focused bunsetsu, then goes on as a candidate
+    /// label does. With no word it cancels.
+    fn register(&mut self, r: Registering) -> State {
+        let Registering {
+            mut outer, word, ..
+        } = r;
+        let converter = &self.engine.converter;
+        let segment = &outer.segments[outer.focus].segment;
+        let reading = outer.segment_reading(segment);
+        let chosen = match outer.okuri_in(segment) {
+            Some(at) => converter.register_okuri(reading, at, &word),
+            None => converter.register(reading, &word),
+        };
+        let Some(chosen) = chosen else {
+            return State::Converting(outer);
+        };
+        outer.select(chosen);
+        self.next_or_commit(outer)
     }
 
     fn start_okuri(&mut self, mut c: Composing, base: char) -> State {
@@ -554,19 +658,14 @@ impl<'a> Step<'a> {
     fn commit_conversion(&mut self, v: &Converting) {
         let converter = &self.engine.converter;
         match v.source {
-            Source::Kana { okuri } => {
+            Source::Kana { .. } => {
                 let chosen: Vec<Committed> = v
                     .segments
                     .iter()
-                    .map(|s| {
-                        let (start, end) = (s.segment.start, s.segment.end);
-                        Committed {
-                            reading: v.segment_reading(&s.segment),
-                            okuri: okuri
-                                .filter(|&at| start < at && at < end)
-                                .map(|at| at - start),
-                            candidate: s.candidate(),
-                        }
+                    .map(|s| Committed {
+                        reading: v.segment_reading(&s.segment),
+                        okuri: v.okuri_in(&s.segment),
+                        candidate: s.candidate(),
                     })
                     .collect();
                 converter.commit(self.context, &chosen);
@@ -723,6 +822,20 @@ impl Converting {
         char_slice(&self.reading, segment.start, segment.end)
     }
 
+    /// Where the okurigana starts in `segment`'s reading, when it holds the stem and okurigana.
+    fn okuri_in(&self, segment: &Segment) -> Option<usize> {
+        let Source::Kana { okuri } = self.source else {
+            return None;
+        };
+        okuri
+            .filter(|&at| segment.start < at && at < segment.end)
+            .map(|at| at - segment.start)
+    }
+
+    fn has_stem(&self, segment: &Segment) -> bool {
+        !matches!(self.source, Source::Kana { okuri: Some(at) } if segment.start >= at)
+    }
+
     fn focused(&mut self) -> &mut SegmentState {
         &mut self.segments[self.focus]
     }
@@ -764,13 +877,9 @@ impl Converting {
     }
 
     fn select_form(&mut self, form: Form) {
-        let seg = &mut self.segments[self.focus];
         let Segment {
-            candidates,
-            hiragana,
-            katakana,
-            ..
-        } = &mut seg.segment;
+            hiragana, katakana, ..
+        } = &self.segments[self.focus].segment;
         let chosen = match form {
             Form::Hiragana => hiragana.clone(),
             Form::Katakana => katakana.clone(),
@@ -779,6 +888,13 @@ impl Converting {
                 ..katakana.clone()
             },
         };
+        self.select(chosen);
+    }
+
+    /// Selects `chosen` in the focused bunsetsu, after its candidates when it is not one.
+    fn select(&mut self, chosen: Candidate) {
+        let seg = &mut self.segments[self.focus];
+        let candidates = &mut seg.segment.candidates;
         seg.selected = match candidates.iter().position(|c| c.surface == chosen.surface) {
             Some(i) => i,
             None => {
@@ -816,6 +932,51 @@ impl Converting {
             romaji: self.trailing_romaji,
             okuri,
         })
+    }
+
+    /// `▼` and the bunsetsu, with `focused` in place of the focused one, then the trigger and
+    /// the romaji typed after. The cursor is `cursor` chars into `focused`.
+    fn preedit(
+        &self,
+        form: Form,
+        focused: Vec<PreeditSpan>,
+        cursor: usize,
+    ) -> (Vec<PreeditSpan>, usize) {
+        let input = |text: String| PreeditSpan {
+            text,
+            style: SpanStyle::Input,
+        };
+        let converted = |seg: &SegmentState| PreeditSpan {
+            text: seg.candidate().surface.clone(),
+            style: SpanStyle::Converted,
+        };
+        let mut spans = vec![input("▼".into())];
+        spans.extend(self.segments[..self.focus].iter().map(converted));
+        let before: usize = spans.iter().map(|s| s.text.chars().count()).sum();
+        spans.extend(focused);
+        spans.extend(self.segments[self.focus + 1..].iter().map(converted));
+        if let Some(t) = self.trigger {
+            spans.push(input(form.convert(&t.to_string())));
+        }
+        if !self.trailing_romaji.is_empty() {
+            spans.push(input(self.trailing_romaji.clone()));
+        }
+        (spans, before + cursor)
+    }
+
+    /// The focused bunsetsu's reading as `▽` shows it, with `*` before any okurigana.
+    fn focused_reading(&self, form: Form) -> String {
+        let segment = &self.segments[self.focus].segment;
+        let reading = self.segment_reading(segment);
+        match (self.source, self.okuri_in(segment)) {
+            (Source::Abbrev { .. }, _) => reading.to_string(),
+            (Source::Kana { .. }, None) => form.convert(reading),
+            (Source::Kana { .. }, Some(at)) => {
+                let stem = char_slice(reading, 0, at);
+                let okurigana = &reading[stem.len()..];
+                format!("{}*{}", form.convert(stem), form.convert(okurigana))
+            }
+        }
     }
 
     fn candidate_list(&self, labels: &CandidateLabels) -> CandidateList {
@@ -872,28 +1033,29 @@ impl State {
                 (vec![input(text)], cursor, None)
             }
             State::Converting(v) => {
-                let mut spans = vec![input("▼".into())];
-                let mut cursor = 1;
-                for (i, seg) in v.segments.iter().enumerate() {
-                    let text = seg.candidate().surface.clone();
-                    if i <= v.focus {
-                        cursor += text.chars().count();
-                    }
-                    let style = if i == v.focus {
-                        SpanStyle::Focused
-                    } else {
-                        SpanStyle::Converted
-                    };
-                    spans.push(PreeditSpan { text, style });
-                }
-                if let Some(t) = v.trigger {
-                    spans.push(input(form.convert(&t.to_string())));
-                }
-                if !v.trailing_romaji.is_empty() {
-                    spans.push(input(v.trailing_romaji.clone()));
-                }
-                let candidates = v.window.then(|| v.candidate_list(labels));
-                (spans, cursor, candidates)
+                let text = v.segments[v.focus].candidate().surface.clone();
+                let width = text.chars().count();
+                let focused = PreeditSpan {
+                    text,
+                    style: SpanStyle::Focused,
+                };
+                let (spans, cursor) = v.preedit(form, vec![focused], width);
+                (spans, cursor, v.window.then(|| v.candidate_list(labels)))
+            }
+            State::Registering(r) => {
+                let inner = r.inner.view(r.mode, labels);
+                let prompt = format!("[{}: {}", r.outer.focused_reading(form), r.word);
+                let width = prompt.chars().count() + inner.cursor;
+                let mut focused = vec![input(prompt)];
+                focused.extend(inner.preedit);
+                focused.push(input("]".into()));
+                let (preedit, cursor) = r.outer.preedit(form, focused, width);
+                return View {
+                    mode: inner.mode,
+                    preedit,
+                    cursor,
+                    candidates: inner.candidates,
+                };
             }
         };
         View {
@@ -901,6 +1063,14 @@ impl State {
             preedit,
             cursor,
             candidates,
+        }
+    }
+
+    /// The mode keys go in: the innermost registration's, or `outer` with none.
+    pub(super) fn mode(&self, outer: InputMode) -> InputMode {
+        match self {
+            State::Registering(r) => r.inner.mode(r.mode),
+            _ => outer,
         }
     }
 }
