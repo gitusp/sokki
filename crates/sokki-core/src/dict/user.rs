@@ -179,16 +179,18 @@ fn write(word: &str) -> String {
 }
 
 /// The word an SKK-JISYO candidate stands for: without its `;annotation`, and with a
-/// `(concat "...")` evaluated. None for any other Lisp, which sokki does not run.
+/// `(concat "...")` evaluated. None for any other Lisp, which sokki does not run, and for a
+/// word with a control character.
 fn read(candidate: &str) -> Option<String> {
     let text = candidate
         .split_once(';')
         .map_or(candidate, |(text, _)| text);
-    match text.strip_prefix("(concat") {
-        Some(args) => concat(args.strip_suffix(')')?),
-        None if text.starts_with('(') => None,
-        None => Some(text.to_string()),
-    }
+    let word = match text.strip_prefix("(concat") {
+        Some(args) => concat(args.strip_suffix(')')?)?,
+        None if text.starts_with('(') => return None,
+        None => text.to_string(),
+    };
+    (!word.contains(char::is_control)).then_some(word)
 }
 
 fn concat(args: &str) -> Option<String> {

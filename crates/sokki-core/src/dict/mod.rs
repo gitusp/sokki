@@ -114,7 +114,7 @@ pub struct Source {
     pub boundary_def: String,
     /// SKK-JISYO.L in the JSON form of skk-dev/dict. The dictionary keeps its `okuri_nasi`
     /// entries whose key has no `#`, which marks a number template, and drops candidates that
-    /// are empty or start with `(`, which are Lisp.
+    /// are empty, start with `(`, which are Lisp, or hold a control character.
     pub skk_jisyo: String,
 }
 
