@@ -1589,3 +1589,341 @@ mod registering {
         assert_eq!(s.mode(), InputMode::Hiragana);
     }
 }
+
+mod purging {
+    use super::*;
+    use crate::convert::testing::{TempDir, files, mini_dict};
+    use SpanStyle::{Converted, Focused, Input};
+
+    fn session_saving_in(dir: &TempDir) -> Session {
+        let history = dir.path().join("history.tsv");
+        let converter = Converter::new(
+            mini_dict(),
+            History::load(&history).unwrap(),
+            UserDict::load(&dir.path().join("user-dict")).unwrap(),
+            Some(files(&history)),
+        );
+        Session::new(Arc::new(Engine {
+            converter,
+            ..engine(Config::default(), KanaTable::builtin())
+        }))
+    }
+
+    fn select(s: &mut Session, surface: &str) {
+        for _ in 0..50 {
+            if focused_text(s) == surface {
+                return;
+            }
+            type_keys(s, "<down>");
+        }
+        panic!("{surface} is not a candidate");
+    }
+
+    fn all_candidates(s: &mut Session) -> Vec<String> {
+        type_keys(s, "<down><up>");
+        let mut all = Vec::new();
+        loop {
+            let list = s.view().candidates.expect("the window is open");
+            all.extend(list.items);
+            if list.page + 1 == list.pages {
+                return all;
+            }
+            type_keys(s, "<pagedown>");
+        }
+    }
+
+    fn learn_kanji_for_kanji(s: &mut Session) {
+        type_keys(s, "Kanji<space>");
+        select(s, "幹事");
+        type_keys(s, "<enter>");
+        s.reset_context();
+    }
+
+    #[test]
+    fn x_asks_before_forgetting_the_focused_candidate() {
+        let mut s = session();
+        type_keys(
+            &mut s,
+            "Sokkiwotsukau<space><S-left><C-r>lsokki<enter><left>",
+        );
+        assert_eq!(focused_text(&s), "sokki");
+        let after = s.view().preedit[2..].to_vec();
+        assert!(after.iter().all(|p| p.style == Converted));
+        assert_eq!(press(&mut s, "X"), handled(""));
+        let view = s.view();
+        let prompt = "[削除 そっき: sokki (y/n)]";
+        let mut expected = vec![span("▼", Input), span(prompt, Input)];
+        expected.extend(after);
+        assert_eq!(view.preedit, expected);
+        assert_eq!(view.cursor, 1 + prompt.chars().count());
+        assert_eq!(view.candidates, None);
+        assert_eq!(
+            (view.mode, s.mode()),
+            (InputMode::Hiragana, InputMode::Hiragana)
+        );
+    }
+
+    #[test]
+    fn y_forgets_and_rebuilds_the_focused_bunsetsu_alone() {
+        let mut s = session();
+        let mut unregistered = session();
+        type_keys(&mut unregistered, "Sokkiwotsukau<space><S-left>");
+        type_keys(&mut s, "Sokkiwotsukau<space><S-left><C-r>lsokki<enter>");
+        type_keys(&mut s, "<right><down><left><left>");
+        assert_eq!(focused_text(&s), "sokki");
+        let others = s.view().preedit[2..].to_vec();
+        assert_ne!(others, unregistered.view().preedit[2..]);
+        type_keys(&mut s, "<down><up>X");
+        assert_eq!(press(&mut s, "y"), handled(""));
+        let view = s.view();
+        assert_eq!(view.preedit[1], unregistered.view().preedit[1]);
+        assert_eq!(view.preedit[1].style, Focused);
+        assert_eq!(view.preedit[2..], others[..]);
+        assert_eq!(view.candidates, None);
+        let candidates = all_candidates(&mut s);
+        assert!(!candidates.contains(&"sokki".to_string()));
+        assert_eq!(candidates, all_candidates(&mut unregistered));
+    }
+
+    #[test]
+    fn n_esc_and_ctrl_g_go_back_to_the_conversion_as_it_was() {
+        let mut s = session();
+        learn_kanji_for_kanji(&mut s);
+        type_keys(&mut s, "Kanji<space>");
+        assert_eq!(focused_text(&s), "幹事");
+        for keys in ["", "<down><up>"] {
+            type_keys(&mut s, keys);
+            let before = s.view();
+            for answer in ["n", "<esc>", "<C-g>"] {
+                assert_eq!(press(&mut s, "X"), handled(""));
+                assert_eq!(preedit(&s), "▼[削除 かんじ: 幹事 (y/n)]");
+                assert_eq!(press(&mut s, answer), handled(""), "{answer}");
+                assert_eq!(s.view(), before, "{answer}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_other_key_is_ignored_while_asking() {
+        let mut s = session();
+        learn_kanji_for_kanji(&mut s);
+        type_keys(&mut s, "Kanji<space>X");
+        let asking = s.view();
+        for key in [
+            "a",
+            "Y",
+            "N",
+            "X",
+            "x",
+            "q",
+            "1",
+            "<space>",
+            "<enter>",
+            "<bs>",
+            "<left>",
+            "<down>",
+            "<S-left>",
+            "<pagedown>",
+            "<C-r>",
+            "<C-j>",
+            "<f7>",
+            "<tab>",
+        ] {
+            assert_eq!(press(&mut s, key), handled(""), "{key}");
+            assert_eq!(s.view(), asking, "{key}");
+        }
+        type_keys(&mut s, "n");
+        assert_eq!(preedit(&s), "▼幹事");
+    }
+
+    #[test]
+    fn x_with_nothing_to_forget_does_nothing() {
+        let mut s = session();
+        learn_kanji_for_kanji(&mut s);
+        type_keys(&mut s, "Kanji<space>");
+        for keys in ["<down>", "<esc>"] {
+            type_keys(&mut s, keys);
+            assert_eq!(focused_text(&s), "感じ");
+            let before = s.view();
+            assert_eq!(press(&mut s, "X"), handled(""));
+            assert_eq!(s.view(), before);
+        }
+        assert_eq!(type_keys(&mut s, "<enter>"), "感じ");
+    }
+
+    #[test]
+    fn a_learned_word_goes_back_to_its_place_before_learning() {
+        let mut s = session();
+        let mut unlearned = session();
+        type_keys(&mut unlearned, "Kanji<space>");
+        learn_kanji_for_kanji(&mut s);
+        type_keys(&mut s, "Kanji<space><down><up>");
+        assert_eq!(focused_text(&s), "幹事");
+        type_keys(&mut s, "Xy");
+        assert_eq!(s.view(), unlearned.view());
+        let candidates = all_candidates(&mut s);
+        assert!(candidates.contains(&"幹事".to_string()));
+        assert_eq!(candidates, all_candidates(&mut unlearned));
+    }
+
+    #[test]
+    fn a_word_learned_alone_survives_forgetting_another_form_of_it() {
+        let mut s = session();
+        let mut reference = session();
+        for s in [&mut s, &mut reference] {
+            type_keys(s, "KaKu");
+            select(s, "描く");
+            type_keys(s, "<enter>");
+            s.reset_context();
+        }
+        type_keys(&mut s, "Tegamiwokaita<space><right>");
+        select(&mut s, "描いた");
+        type_keys(&mut s, "<enter>");
+        s.reset_context();
+        type_keys(&mut s, "Tegamiwokaita<space><right>");
+        assert_eq!(focused_text(&s), "描いた");
+        type_keys(&mut s, "X");
+        assert_eq!(preedit(&s), "▼手紙を[削除 かいた: 描いた (y/n)]");
+        type_keys(&mut s, "y");
+        type_keys(
+            &mut reference,
+            "Tegamiwokaita<space><right><S-left><S-right>",
+        );
+        assert_eq!(s.view(), reference.view());
+        assert_eq!(all_candidates(&mut s), all_candidates(&mut reference));
+        for s in [&mut s, &mut reference] {
+            type_keys(s, "<esc><esc><esc>KaKu");
+            assert_eq!(focused_text(s), "描く");
+        }
+    }
+
+    #[test]
+    fn a_registered_word_stays_gone_after_a_save_and_a_fresh_load() {
+        let dir = TempDir::new();
+        let user_dict = dir.path().join("user-dict");
+        std::fs::write(&user_dict, "そっき /sokki/\n").unwrap();
+        let mut s = session_saving_in(&dir);
+        type_keys(&mut s, "Sokki<space>");
+        assert_eq!(focused_text(&s), "sokki");
+        type_keys(&mut s, "X");
+        assert_eq!(preedit(&s), "▼[削除 そっき: sokki (y/n)]");
+        type_keys(&mut s, "y");
+        assert_ne!(focused_text(&s), "sokki");
+        assert!(!all_candidates(&mut s).contains(&"sokki".to_string()));
+        assert_eq!(
+            std::fs::read_to_string(&user_dict).unwrap(),
+            "そっき /sokki/\n"
+        );
+        assert!(!dir.path().join("history.tsv").exists());
+        type_keys(&mut s, "<esc><esc><esc>");
+        s.engine.converter.save().unwrap();
+        assert!(
+            !std::fs::read_to_string(&user_dict)
+                .unwrap()
+                .contains("sokki")
+        );
+        let mut s = session_saving_in(&dir);
+        type_keys(&mut s, "Sokki<space>");
+        assert!(!all_candidates(&mut s).contains(&"sokki".to_string()));
+    }
+
+    #[test]
+    fn an_abbrev_forgets_its_word_and_keeps_the_dates_first() {
+        let mut s = session();
+        type_keys(&mut s, "/gh<space><C-r>lGitHub<enter>");
+        s.reset_context();
+        type_keys(&mut s, "/gh<space>");
+        assert_eq!(focused_text(&s), "GitHub");
+        type_keys(&mut s, "X");
+        assert_eq!(preedit(&s), "▼[削除 gh: GitHub (y/n)]");
+        type_keys(&mut s, "y");
+        assert_eq!(preedit(&s), "▼gh");
+        assert_eq!(all_candidates(&mut s), ["gh", "ｇｈ"]);
+
+        let mut s = session();
+        let mut unlearned = session();
+        type_keys(&mut unlearned, "/today<space>");
+        type_keys(&mut s, "/today<space>");
+        select(&mut s, "トゥディ");
+        type_keys(&mut s, "<enter>");
+        s.reset_context();
+        type_keys(&mut s, "/today<space>");
+        assert_eq!(focused_text(&s), "2026-12-31");
+        let date = s.view();
+        assert_eq!(press(&mut s, "X"), handled(""));
+        assert_eq!(s.view(), date);
+        select(&mut s, "トゥディ");
+        type_keys(&mut s, "X");
+        assert_eq!(preedit(&s), "▼[削除 today: トゥディ (y/n)]");
+        type_keys(&mut s, "y");
+        assert_eq!(s.view(), unlearned.view());
+        assert_eq!(all_candidates(&mut s), all_candidates(&mut unlearned));
+    }
+
+    #[test]
+    fn a_word_with_okurigana_forgets_its_stem() {
+        let mut s = session();
+        let mut unregistered = session();
+        type_keys(&mut unregistered, "HogeRu");
+        assert_eq!(type_keys(&mut s, "HogeRu<C-r>lHOGE<enter>"), "HOGEる");
+        s.reset_context();
+        type_keys(&mut s, "HogeRu");
+        assert_eq!(focused_text(&s), "HOGEる");
+        type_keys(&mut s, "X");
+        assert_eq!(preedit(&s), "▼[削除 ほげ*る: HOGEる (y/n)]");
+        type_keys(&mut s, "y");
+        assert_eq!(s.view(), unregistered.view());
+        assert_eq!(all_candidates(&mut s), all_candidates(&mut unregistered));
+        type_keys(&mut s, "<esc><esc><esc>HogeRe");
+        assert_ne!(focused_text(&s), "HOGEれ");
+    }
+
+    #[test]
+    fn a_conversion_inside_a_registration_forgets_too() {
+        let mut s = session();
+        learn_kanji_for_kanji(&mut s);
+        type_keys(&mut s, "Kyou<space><C-r>Kanji<space>");
+        assert_eq!(preedit(&s), "▼[きょう: ▼幹事]");
+        assert_eq!(press(&mut s, "X"), handled(""));
+        assert_eq!(preedit(&s), "▼[きょう: ▼[削除 かんじ: 幹事 (y/n)]]");
+        assert_eq!(s.view().candidates, None);
+        assert_eq!(press(&mut s, "y"), handled(""));
+        assert_eq!(preedit(&s), "▼[きょう: ▼感じ]");
+    }
+
+    #[test]
+    fn flush_commits_the_conversion_and_set_mode_switches_as_from_a_conversion() {
+        let mut s = session();
+        learn_kanji_for_kanji(&mut s);
+        type_keys(&mut s, "Kanji<space>X");
+        assert_eq!(s.flush(), handled("幹事"));
+        assert_eq!(preedit(&s), "");
+        type_keys(&mut s, "Kanji<space>X");
+        assert_eq!(s.set_mode(InputMode::Katakana), handled("幹事"));
+        assert_eq!(preedit(&s), "");
+        assert_eq!(s.mode(), InputMode::Katakana);
+    }
+
+    #[test]
+    fn keymap_tables_rebind_the_key_and_the_answers() {
+        let mut s = session_with_config(
+            "[keymap.converting]\npurge = [\"C-d\"]\n\
+             [keymap.purging]\ncommit = [\"enter\"]\ncancel = [\"C-g\"]\n",
+        );
+        learn_kanji_for_kanji(&mut s);
+        type_keys(&mut s, "Kanji<space>");
+        assert_eq!(type_keys(&mut s, "X"), "幹事");
+        assert_eq!(preedit(&s), "▽x");
+        type_keys(&mut s, "<esc>Kanji<space><C-d>");
+        let asking = s.view();
+        assert_ne!(preedit(&s), "▼幹事");
+        for key in ["y", "n", "<esc>"] {
+            assert_eq!(press(&mut s, key), handled(""), "{key}");
+            assert_eq!(s.view(), asking, "{key}");
+        }
+        type_keys(&mut s, "<C-g>");
+        assert_eq!(preedit(&s), "▼幹事");
+        type_keys(&mut s, "<C-d><enter>");
+        assert_eq!(preedit(&s), "▼感じ");
+    }
+}
