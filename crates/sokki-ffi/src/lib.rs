@@ -126,17 +126,14 @@ impl SokkiEngine {
         Self::load(&paths)
     }
 
-    /// Loads from explicit directories instead of the XDG ones, for tests.
+    /// Loads from explicit directories instead of the XDG ones, for tests. Only
+    /// `sokki dict build` uses the cache directory, so none is given.
     #[uniffi::constructor]
-    pub fn with_dirs(
-        config_dir: String,
-        data_dir: String,
-        cache_dir: String,
-    ) -> Result<Self, EngineError> {
+    pub fn with_dirs(config_dir: String, data_dir: String) -> Result<Self, EngineError> {
         Self::load(&Paths {
             config_dir: config_dir.into(),
             data_dir: data_dir.into(),
-            cache_dir: cache_dir.into(),
+            cache_dir: Default::default(),
         })
     }
 
