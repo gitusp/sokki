@@ -320,6 +320,24 @@ mod user_dict {
     }
 
     #[test]
+    fn a_key_that_starts_with_a_semicolon_survives_a_save() {
+        let dir = TempDir::new();
+        let path = dir.path().join("user-dict");
+        let mut dict = UserDict::load(&path).unwrap();
+        dict.register(";sig", "Signature");
+        dict.save(&path).unwrap();
+        assert_eq!(UserDict::load(&path).unwrap().words(";sig"), ["Signature"]);
+    }
+
+    #[test]
+    fn a_line_whose_key_has_a_space_is_a_comment() {
+        let dir = TempDir::new();
+        let (_, dict) = dict_with(&dir, ";; a /b/\n;; see /usr/share/skk/\n");
+        assert!(dict.words(";; a").is_empty());
+        assert!(dict.words(";; see").is_empty());
+    }
+
+    #[test]
     fn a_registered_word_comes_first_and_one_already_there_moves() {
         let dir = TempDir::new();
         let (_, mut dict) = dict_with(&dir, WRITTEN);
