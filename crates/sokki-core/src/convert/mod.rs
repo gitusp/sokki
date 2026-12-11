@@ -741,15 +741,12 @@ impl Converter {
     /// candidate it gives ends with the okurigana. With no stem, no okurigana, or no word left,
     /// it registers nothing.
     pub fn register_okuri(&self, reading: &str, okuri: usize, word: &str) -> Option<Candidate> {
-        let stem = &reading[..reading.char_indices().nth(okuri)?.0];
-        let okurigana = &reading[stem.len()..];
-        let kana = okurigana.chars().next()?;
+        let (key, okurigana) = split_okuri(reading, okuri)?;
         let word = word.strip_suffix(okurigana).unwrap_or(word);
-        if stem.is_empty() || word.is_empty() {
+        if word.is_empty() {
             return None;
         }
-        self.user_dict()
-            .register_okuri(&okuri_key(stem, kana), word);
+        self.user_dict().register_okuri(&key, word);
         Some(self.registered(format!("{word}{okurigana}")))
     }
 
@@ -760,8 +757,39 @@ impl Converter {
         }
     }
 
-    /// Writes the learning history, and the user dictionary when a registration changed it.
-    /// Nothing else writes files.
+    /// Whether sokki keeps anything to forget for `what`: its word in the user dictionary, or an
+    /// entry that committing it alone writes, after any bunsetsu.
+    pub fn remembers(&self, what: &Taught) -> bool {
+        let registered = match Registration::of(what) {
+            Some(Registration::Nasi { key, word }) => self.user_dict().words(key).contains(&word),
+            Some(Registration::Ari { key, word }) => {
+                self.user_dict().okuri_words(&key).contains(&word)
+            }
+            None => false,
+        };
+        let lessons = learn::lessons(&self.grammar, &self.dict, what, true);
+        let history = self.history();
+        registered || lessons.iter().any(|lesson| history.knows(lesson))
+    }
+
+    /// Forgets `what`, as SKK's purge does: removes its word from the user dictionary, and every
+    /// entry that committing it alone writes, after any bunsetsu. A word the dictionaries give
+    /// stays a candidate, in its place before learning. `save` writes the change.
+    pub fn forget(&self, what: &Taught) {
+        match Registration::of(what) {
+            Some(Registration::Nasi { key, word }) => self.user_dict().remove(key, &word),
+            Some(Registration::Ari { key, word }) => self.user_dict().remove_okuri(&key, &word),
+            None => {}
+        }
+        let lessons = learn::lessons(&self.grammar, &self.dict, what, true);
+        let mut history = self.history();
+        for lesson in &lessons {
+            history.forget(lesson);
+        }
+    }
+
+    /// Writes the learning history, and the user dictionary when a registration or a forgetting
+    /// changed it. Nothing else writes files.
     pub fn save(&self) -> std::io::Result<()> {
         let Some(files) = &self.files else {
             return Ok(());
@@ -784,6 +812,47 @@ fn okuri_key(stem: &str, kana: char) -> String {
     let mut key = stem.to_string();
     key.push(grammar::consonant(kana));
     key
+}
+
+/// The okuri-ari key of `reading` with okurigana from char `okuri` on, and the okurigana. None
+/// with no stem or no okurigana.
+fn split_okuri(reading: &str, okuri: usize) -> Option<(String, &str)> {
+    let stem = &reading[..reading.char_indices().nth(okuri)?.0];
+    let okurigana = &reading[stem.len()..];
+    let kana = okurigana.chars().next()?;
+    (!stem.is_empty()).then(|| (okuri_key(stem, kana), okurigana))
+}
+
+/// Where the user dictionary keeps the word of a bunsetsu: okuri-nasi under its reading or its
+/// abbrev text, or okuri-ari under SKK's key with the word of its stem.
+enum Registration<'a> {
+    Nasi { key: &'a str, word: String },
+    Ari { key: String, word: String },
+}
+
+impl<'a> Registration<'a> {
+    fn of(taught: &Taught<'a>) -> Option<Self> {
+        match *taught {
+            Taught::Abbrev { text, surface }
+            | Taught::Kana {
+                reading: text,
+                okuri: None,
+                surface,
+            } => Some(Registration::Nasi {
+                key: text,
+                word: surface.to_string(),
+            }),
+            Taught::Kana {
+                reading,
+                okuri: Some(okuri),
+                surface,
+            } => {
+                let (key, okurigana) = split_okuri(reading, okuri)?;
+                let word = surface.strip_suffix(okurigana)?.to_string();
+                Some(Registration::Ari { key, word })
+            }
+        }
+    }
 }
 
 struct Registered {

@@ -57,6 +57,12 @@ pub(crate) struct Lesson {
     pub okuri: Option<Okuri>,
 }
 
+impl Lesson {
+    fn is(&self, learned: &Learned) -> bool {
+        learned.word == self.word && learned.okuri == self.okuri
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Reseg {
     ends: Vec<usize>,
@@ -251,6 +257,30 @@ impl History {
         entries.push(learned);
         self.count = self.count + 1 - dropped;
         self.evict();
+    }
+
+    /// Whether `lesson` is kept after any bunsetsu.
+    pub(crate) fn knows(&self, lesson: &Lesson) -> bool {
+        let entries = match lesson.okuri {
+            Some(_) => self.ari(&lesson.key),
+            None => self.nasi(&lesson.key),
+        };
+        entries.iter().any(|e| lesson.is(e))
+    }
+
+    /// Drops `lesson` after every bunsetsu, and its key when no entry is left there.
+    pub(crate) fn forget(&mut self, lesson: &Lesson) {
+        let map = self.table(lesson.okuri.is_some());
+        let Some(entries) = map.get_mut(&lesson.key) else {
+            return;
+        };
+        let before = entries.len();
+        entries.retain(|e| !lesson.is(e));
+        let dropped = before - entries.len();
+        if entries.is_empty() {
+            map.remove(&lesson.key);
+        }
+        self.count -= dropped;
     }
 
     fn table(&mut self, okuri_ari: bool) -> &mut HashMap<String, Vec<Learned>> {

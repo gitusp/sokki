@@ -395,6 +395,45 @@ mod user_dict {
     }
 
     #[test]
+    fn a_removal_takes_every_candidate_that_reads_as_the_word() {
+        let dir = TempDir::new();
+        let (path, mut dict) = dict_with(&dir, WRITTEN);
+        dict.remove("そっき", "sokki");
+        assert_eq!(dict.words("そっき"), ["速記"]);
+        dict.remove("すら", "a/b;c");
+        assert_eq!(dict.words("すら"), ["q\"\\", "x y"]);
+        dict.remove("いお", "I/O");
+        assert!(dict.words("いお").is_empty());
+        dict.remove_okuri("かk", "書");
+        assert!(dict.okuri_words("かk").is_empty());
+        dict.save(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#";; -*- mode: fundamental; coding: utf-8 -*-
+;; okuri-ari entries.
+かk /[く/書/]/
+;; okuri-nasi entries.
+すら /(concat "q\"\\")/(skk-version)/(concat "x" " y")/
+そっき /速記/
+"#
+        );
+    }
+
+    #[test]
+    fn a_save_leaves_the_file_alone_until_a_removal_finds_its_word() {
+        let dir = TempDir::new();
+        let (path, mut dict) = dict_with(&dir, WRITTEN);
+        dict.remove("そっき", "速");
+        dict.remove("ぐぐ", "ググ");
+        dict.remove_okuri("そっき", "sokki");
+        dict.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), WRITTEN);
+        dict.remove("いお", "I/O");
+        dict.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("いお"));
+    }
+
+    #[test]
     fn a_save_leaves_the_file_alone_until_a_registration() {
         let dir = TempDir::new();
         let (path, mut dict) = dict_with(&dir, WRITTEN);
