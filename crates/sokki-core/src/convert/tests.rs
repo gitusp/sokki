@@ -37,8 +37,6 @@ fn find<'a>(segment: &'a Segment, surface: &str) -> &'a Candidate {
         .unwrap_or_else(|| panic!("{surface} is a candidate in {:?}", surfaces(segment)))
 }
 
-/// Converts `reading` as the user marked it off, with okurigana from `okuri`, and commits
-/// `surface`.
 fn choose(conv: &Converter, ctx: &mut Context, reading: &str, okuri: Option<usize>, surface: &str) {
     let segments = conv.convert(&Request {
         okuri,
@@ -54,7 +52,6 @@ fn choose(conv: &Converter, ctx: &mut Context, reading: &str, okuri: Option<usiz
     conv.commit(ctx, &[chosen]);
 }
 
-/// Converts the joined readings of `bunsetsu`, sized as given, and commits their surfaces.
 fn commit_sentence(conv: &Converter, ctx: &mut Context, bunsetsu: &[(&str, &str)]) {
     let reading: String = bunsetsu.iter().map(|(r, _)| *r).collect();
     let mut chosen: Vec<Candidate> = Vec::new();
@@ -82,7 +79,6 @@ fn commit_sentence(conv: &Converter, ctx: &mut Context, bunsetsu: &[(&str, &str)
     conv.commit(ctx, &committed);
 }
 
-/// The context after the user converts `reading` to `surface` and types `kana` directly.
 fn after(conv: &Converter, reading: &str, surface: &str, kana: &str) -> Context {
     let mut ctx = Context::default();
     choose(conv, &mut ctx, reading, None, surface);

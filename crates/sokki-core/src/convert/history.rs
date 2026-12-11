@@ -19,14 +19,10 @@ pub struct History {
     count: usize,
     last_stamp: u64,
     cap: usize,
-    /// The bunsetsu a format 1 file holds, oldest first, for the converter to learn again.
     legacy: Vec<Legacy>,
-    /// Read from a format 1 file, which the first save keeps as a backup.
     from_v1: bool,
 }
 
-/// A bunsetsu that a format 1 file holds: a reading, the surface chosen for it, and the
-/// bunsetsu before it, which is empty when the file kept none.
 #[derive(Clone, Debug)]
 pub(crate) struct Legacy {
     pub prev: String,
@@ -38,13 +34,11 @@ pub(crate) struct Legacy {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Learned {
     pub word: String,
-    /// The surface of the bunsetsu it was committed after. Empty at the start of text.
     pub prev: String,
     pub okuri: Option<Okuri>,
     pub stamp: u64,
 }
 
-/// What an okuri-ari entry was typed with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Okuri {
     /// The first okurigana kana, as く of 書く.
@@ -80,8 +74,7 @@ impl History {
     }
 
     /// Reads `history.tsv`. A missing file is an empty history. Lines that do not parse are
-    /// skipped, so a damaged file loses those entries rather than all learning. A format 1
-    /// file's bunsetsu are kept for `take_legacy`.
+    /// skipped, so a damaged file loses those entries rather than all learning.
     pub fn load(path: &Path) -> std::io::Result<Self> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
@@ -144,7 +137,6 @@ impl History {
         Ok(history)
     }
 
-    /// The bunsetsu a format 1 file holds, oldest first. They come out once.
     pub(crate) fn take_legacy(&mut self) -> Vec<Legacy> {
         std::mem::take(&mut self.legacy)
     }
@@ -192,8 +184,6 @@ impl History {
         write_atomic(path, text.as_bytes())
     }
 
-    /// A stamp later than every stamp the history holds: the time in milliseconds, or one
-    /// more than the last stamp when the clock is behind.
     pub(crate) fn next_stamp(&mut self) -> u64 {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -242,8 +232,6 @@ impl History {
         self.put(Table::Ari, key, learned);
     }
 
-    /// Keeps `learned` under `key` as the newest entry of its kind: one entry per word,
-    /// bunsetsu before, and okurigana typed.
     fn put(&mut self, table: Table, key: &str, learned: Learned) {
         self.last_stamp = self.last_stamp.max(learned.stamp);
         let map = match table {
@@ -261,7 +249,6 @@ impl History {
         self.evict();
     }
 
-    /// Keeps `ends` as the bunsetsu ends of `reading`, or forgets them with `None`.
     pub(crate) fn set_reseg(&mut self, reading: &str, ends: Option<Vec<usize>>, stamp: u64) {
         self.last_stamp = self.last_stamp.max(stamp);
         let old = match ends {
@@ -312,8 +299,6 @@ enum Table {
     Ari,
 }
 
-/// Bunsetsu ends of `reading` as `history.tsv` writes them: char offsets, ascending, comma
-/// separated, the last at the end of the reading.
 fn parse_ends(reading: &str, text: &str) -> Option<Vec<usize>> {
     let ends: Vec<usize> = text
         .split(',')

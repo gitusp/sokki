@@ -4,16 +4,10 @@ use super::lattice::{INFINITE, Kana};
 use crate::dict::PosId;
 use crate::kana::chars;
 
-/// Added to the reading left as the kana typed, where no tier decides it.
 const K_KANA: i32 = 4000;
-/// Katakana counts as the kana typed unless it is this much cheaper than hiragana.
 const KATA_MARGIN: i32 = 1000;
-/// Added to a filling of the whole reading that is more than one word.
 pub(crate) const K_WORD: i32 = 1000;
-/// The words SKK-JISYO.L lists that stay on the list. The rest of the 50 are for the fallback.
 const TIER0_SHOWN: usize = 40;
-/// The cost of a word SKK-JISYO.L lists that Mozc does not have: after the ones Mozc has, in
-/// SKK-JISYO.L's order.
 const SKK_ONLY: i32 = 10_000_000;
 
 /// Where a candidate of a reading the user marked off as one unit goes. A tier is a rule, not a
@@ -33,8 +27,6 @@ pub(crate) enum Tier {
     Kana,
 }
 
-/// How a learned entry puts its word first. An entry met only through its word's dictionary
-/// form comes after one typed with the headword typed now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Rank {
     pub after_same_bunsetsu: bool,
@@ -42,44 +34,34 @@ pub(crate) struct Rank {
     pub stamp: u64,
 }
 
-/// A candidate in progress: a surface over one bunsetsu, with what ranks it.
 pub(crate) struct Filling {
     pub surface: String,
     pub rid: PosId,
-    /// The cost of the cheapest whole path through this surface, then the tier's adjustments.
     pub cost: i32,
-    /// The cost that decides between one bunsetsu and a split.
-    pub seg: i32,
-    /// The words of the stem.
-    pub words: usize,
+    pub unit_cost: i32,
+    pub stem_words: usize,
     pub kana: Option<Kana>,
-    /// One bunsetsu with a converted verb or adjective that ends in kana.
     pub inflected: bool,
-    /// The cost of this surface as one word, or `INFINITE`.
     pub word_cost: i32,
-    /// The cost of this surface as one word that is not an inflected form, or `INFINITE`.
-    pub plain: i32,
+    pub plain_word_cost: i32,
     pub one_bunsetsu: bool,
     pub tier: Tier,
-    /// A learned entry that puts it first in its tier.
     pub learned: Option<Rank>,
-    /// What a learned entry takes off the cost.
     pub discount: i32,
 }
 
 impl Filling {
-    /// A surface that no path of the lattice spells.
     pub fn unspelled(surface: String, rid: PosId, cost: i32, kana: Option<Kana>) -> Self {
         Filling {
             surface,
             rid,
             cost,
-            seg: cost,
-            words: 1,
+            unit_cost: cost,
+            stem_words: 1,
             kana,
             inflected: false,
             word_cost: INFINITE,
-            plain: INFINITE,
+            plain_word_cost: INFINITE,
             one_bunsetsu: true,
             tier: Tier::Fallback,
             learned: None,
@@ -92,7 +74,6 @@ pub(crate) fn sort(fillings: &mut [Filling]) {
     fillings.sort_by_key(|f| (f.tier, Reverse(f.learned), f.cost - f.discount));
 }
 
-/// Adds the words in `listed`, SKK-JISYO.L's words for `reading`, that no filling spells.
 pub(crate) fn add_unspelled_words(
     fillings: &mut Vec<Filling>,
     listed: &[&str],
@@ -111,8 +92,6 @@ pub(crate) fn add_unspelled_words(
     }
 }
 
-/// Gives each filling of a reading the user marked off as one unit its tier, and sorts them.
-/// `listed` holds SKK-JISYO.L's words for the reading, and is empty with okurigana.
 pub(crate) fn order_unit(fillings: &mut Vec<Filling>, listed: &[&str]) {
     let hiragana = fillings
         .iter()
@@ -120,17 +99,18 @@ pub(crate) fn order_unit(fillings: &mut Vec<Filling>, listed: &[&str]) {
         .map(|f| f.cost)
         .min()
         .unwrap_or(INFINITE);
-    // The kana typed goes last only when one word spells the reading, or its stem.
-    let word_exists = fillings.iter().any(|f| f.words == 1 && f.kana.is_none());
+    let word_exists = fillings
+        .iter()
+        .any(|f| f.stem_words == 1 && f.kana.is_none());
     for f in fillings.iter_mut() {
-        if f.words > 1 {
+        if f.stem_words > 1 {
             f.cost += K_WORD;
         }
         // Katakana is the kana typed too when the word is also written in hiragana. A loanword
         // has no such form, so its katakana is a real conversion.
         let as_typed = f.kana == Some(Kana::Hiragana)
             || (f.kana == Some(Kana::Katakana) && hiragana <= f.cost + KATA_MARGIN);
-        f.seg = f.cost;
+        f.unit_cost = f.cost;
         f.tier = Tier::Fallback;
         if f.kana.is_some() && (f.learned.is_some() || f.discount > 0) {
             // Kana the user committed is what was typed, and it is always there.
@@ -140,18 +120,18 @@ pub(crate) fn order_unit(fillings: &mut Vec<Filling>, listed: &[&str]) {
                 f.tier = Tier::Kana;
             } else {
                 f.cost += K_KANA;
-                f.seg += K_KANA;
+                f.unit_cost += K_KANA;
             }
         } else if listed.contains(&f.surface.as_str()) {
             // A surface that is both, as 売り the noun and 売り the verb, counts as the plain
             // word, at that reading's cost.
-            f.tier = if f.inflected && f.plain >= INFINITE {
+            f.tier = if f.inflected && f.plain_word_cost >= INFINITE {
                 Tier::WordInflected
             } else {
                 Tier::Word
             };
-            f.cost = if f.plain < INFINITE {
-                f.plain
+            f.cost = if f.plain_word_cost < INFINITE {
+                f.plain_word_cost
             } else {
                 f.cost.min(f.word_cost)
             };

@@ -210,7 +210,6 @@ fn for_each_key_prefix(
     }
 }
 
-/// The byte range of each newline-ended name in the `names` section of `b`.
 fn name_ranges(b: &[u8], names: Range<usize>) -> Result<Vec<Range<usize>>, DictError> {
     let mut ranges = Vec::new();
     let mut start = names.start;
@@ -417,7 +416,6 @@ impl SystemDict {
         std::str::from_utf8(&self.data()[range]).unwrap_or_default()
     }
 
-    /// The number of POS ids. Ids run from 0, BOS/EOS, to one less than this.
     pub fn pos_count(&self) -> usize {
         self.pos_count
     }

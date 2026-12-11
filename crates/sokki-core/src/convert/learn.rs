@@ -10,12 +10,10 @@ use super::rank::{Filling, Rank};
 use crate::dict::{PosId, SystemDict};
 use crate::kana::chars;
 
-/// The discount of an entry with the same headword and the same first okurigana kana.
 const SAME_FORM_DISCOUNT: i32 = 900;
 /// The discount of an entry with the same headword and another okurigana kana, as かk → 書
 /// from 書く met as 書け.
 const OTHER_FORM_DISCOUNT: i32 = 350;
-/// The percent of the discount an entry keeps when its headword has a newer entry.
 const OLDER_PERCENT: i32 = 50;
 
 /// A bunsetsu read as an okuri-ari entry: the run of hiragana that ends its surface is the
@@ -25,7 +23,6 @@ pub(crate) struct AriUnit {
     pub key: String,
     pub word: String,
     pub kana: char,
-    /// Where the okurigana starts in the reading, in chars.
     pub stem: usize,
 }
 
@@ -51,26 +48,20 @@ pub(crate) fn ari_unit(reading: &str, surface: &str) -> Option<AriUnit> {
     })
 }
 
-/// The stem of `surface` when it ends with the okurigana `tail`, which a form committed in
-/// katakana spells in katakana.
 fn stem_of<'a>(surface: &'a str, tail: &str) -> Option<&'a str> {
     surface
         .strip_suffix(tail)
         .or_else(|| surface.strip_suffix(chars::hira_to_kata(tail).as_str()))
 }
 
-/// One committed bunsetsu: its reading, where okurigana starts in it, and its surface.
 pub(crate) struct Unit<'a> {
     pub reading: &'a str,
     pub okuri: Option<usize>,
     pub surface: &'a str,
 }
 
-/// Keeps the bunsetsu of one commit, which came after the bunsetsu `prev`. A bunsetsu typed
-/// with okurigana is kept okuri-ari, as SKK keeps it. Any other is kept as `ari_unit` reads
-/// it. A single bunsetsu is also kept okuri-nasi under its whole reading, as SKK keeps a ▽
-/// without okurigana. Okuri-ari entries are also kept under the headword of the word's
-/// dictionary form.
+/// A bunsetsu typed with okurigana is kept okuri-ari, as SKK keeps it. A single bunsetsu is
+/// also kept okuri-nasi under its whole reading, as SKK keeps a ▽ without okurigana.
 pub(crate) fn learn_commit(
     history: &mut History,
     grammar: &Grammar,
@@ -118,10 +109,7 @@ pub(crate) fn learn_commit(
     }
 }
 
-/// What the entries of one headword say about `word`: a rank that puts it first, and the
-/// largest discount of the entries that do not.
 struct Judge<'a> {
-    /// The bunsetsu before the one being converted.
     context: &'a str,
 }
 
@@ -174,22 +162,17 @@ pub(crate) fn abbrev_rank(
     judge.judge(history.nasi(text), word, None, true, text).0
 }
 
-/// Where a conversion's fillings meet the history.
 pub(crate) struct Lookup<'a> {
     pub history: &'a History,
     pub grammar: &'a Grammar,
     pub dict: &'a SystemDict,
     pub reading: &'a str,
     pub okuri: Option<usize>,
-    /// The bunsetsu before this one.
     pub context: &'a str,
-    /// The user marked the reading off as this one bunsetsu.
     pub unit: bool,
 }
 
 impl Lookup<'_> {
-    /// Marks each filling with what the history says about it. Learning never moves a bunsetsu
-    /// end. In a unit, kana the user committed becomes a filling even when no path spells it.
     pub fn apply(&self, fillings: &mut Vec<Filling>, rid: PosId) {
         let history = self.history;
         if history.is_empty() {

@@ -22,7 +22,6 @@ use lattice::{End, Frame, INFINITE, Kana, Lattice, Node};
 use learn::{Lookup, Unit};
 use rank::{Filling, K_WORD, Tier};
 
-/// The cost of a kana no dictionary entry covers.
 const UNKNOWN_COST: i32 = 10_000;
 const MAX_CANDIDATES: usize = 50;
 
@@ -64,7 +63,6 @@ pub struct Context {
 }
 
 impl Context {
-    /// The context after a bunsetsu spelled `bunsetsu` whose last word has the right id `rid`.
     pub fn new(bunsetsu: &str, rid: PosId) -> Self {
         Context {
             bunsetsu: bunsetsu.to_string(),
@@ -121,15 +119,14 @@ pub struct Converter {
     history_path: Option<PathBuf>,
 }
 
-/// How a conversion fills the reading: the user's one unit, or bunsetsu that end at `ends`.
 enum Plan {
     Whole(Vec<Filling>),
     Ends(Vec<usize>),
 }
 
 impl Converter {
-    /// A converter over `dict` that learns into `history`. The bunsetsu of a format 1 history
-    /// are learned again here, oldest first, each as a commit of its own.
+    /// The bunsetsu of a format 1 history are learned again here, oldest first, each as a
+    /// commit of its own.
     pub fn new(dict: SystemDict, mut history: History, history_path: Option<PathBuf>) -> Self {
         let grammar = Grammar::new(&dict);
         for legacy in history.take_legacy() {
@@ -234,20 +231,17 @@ impl Converter {
             Some(ends) if ends.len() > 1 => Plan::Ends(ends.to_vec()),
             _ if !marked_whole => Plan::Ends(path_ends(&lattice.best_path().0)),
             _ => {
-                // A word over the whole reading is only there when some entry spans it, and
-                // only then do the fillings with bunsetsu inside come after it.
-                let spanned = lattice.spans(0, len)
+                let word_spans_reading = lattice.spans(0, len)
                     || !listed.is_empty()
                     || history.is_some_and(|h| !h.nasi(reading).is_empty());
-                let mut whole = unit(one_unit || spanned);
+                let mut whole = unit(one_unit || word_spans_reading);
                 let has_word = whole.first().is_some_and(|f| f.tier <= Tier::WordInflected);
-                if !one_unit && spanned && !has_word {
+                if !one_unit && word_spans_reading && !has_word {
                     whole = unit(false);
                 }
                 if one_unit || has_word {
                     Plan::Whole(whole)
                 } else {
-                    // With no listed word, one bunsetsu or several is a preference.
                     let mut split = lattice.best_path();
                     if !split.0.windows(2).any(|w| lattice.boundary(w[0], w[1])) {
                         split = lattice.best_split_path();
@@ -255,7 +249,7 @@ impl Converter {
                     let whole_cost = whole
                         .iter()
                         .filter(|f| f.one_bunsetsu)
-                        .map(|f| f.seg)
+                        .map(|f| f.unit_cost)
                         .min()
                         .unwrap_or(INFINITE);
                     if !whole.is_empty() && whole_cost <= split.1 + K_WORD {
@@ -273,8 +267,6 @@ impl Converter {
         match plan {
             Plan::Whole(fillings) => segments.push((0, len, fillings)),
             Plan::Ends(ends) => {
-                // Learning only reorders the candidates of each bunsetsu. The bunsetsu before
-                // is the context of the next.
                 let mut start = from;
                 let mut context = req.left.text.to_string();
                 for end in ends {
@@ -307,8 +299,6 @@ impl Converter {
             .collect()
     }
 
-    /// The words over `req.reading[req.from..]`. With okurigana, a word keeps the okurigana as
-    /// kana, and the last word may go on past the reading. No word crosses `cut`.
     fn lattice<'a>(
         &'a self,
         req: &Request<'a>,
@@ -339,13 +329,11 @@ impl Converter {
                 }
             });
             if let Some(k) = okuri.filter(|_| !crosses_cut(x, len)) {
-                // Words that go on past the end of the reading, cut there, the cheapest for
-                // each surface and left id.
                 let mut open: Vec<Node<'a>> = Vec::new();
                 let mut index: HashMap<(&'a str, PosId), usize> = HashMap::new();
                 let mut put = |surface: &'a str, lid: PosId, rid: PosId, cost: i32| {
                     let node = Node {
-                        open: true,
+                        runs_on: true,
                         ..word(x, len, lid, rid, cost, surface)
                     };
                     match index.get(&(surface, lid)) {
@@ -607,7 +595,7 @@ fn word(start: usize, end: usize, lid: PosId, rid: PosId, cost: i32, surface: &s
         rid,
         cost,
         surface,
-        open: false,
+        runs_on: false,
         kana: None,
     }
 }

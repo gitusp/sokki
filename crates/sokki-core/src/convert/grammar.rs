@@ -3,22 +3,18 @@ use std::collections::HashMap;
 use super::lattice::INFINITE;
 use crate::dict::{PosId, SystemDict};
 
-/// What the converter reads from a POS name in `id.def`.
 #[derive(Clone, Default)]
 struct Pos {
     /// An inflectional ending or a conjunctive particle: what okurigana can be. A noun's
     /// particle never is.
     okuri: bool,
     inflects: bool,
-    /// A particle, an auxiliary, or a suffix or non-content verb or adjective.
     function: bool,
-    /// A content verb or adjective, whose dictionary form gives an SKK headword.
     content: bool,
     conjugation: String,
     base_form: bool,
 }
 
-/// A kana ending that okurigana can start: one of the dictionary's entries spelled in kana.
 struct Ending {
     reading: String,
     lid: PosId,
@@ -26,7 +22,6 @@ struct Ending {
     cost: i32,
 }
 
-/// Tables the converter derives from the dictionary once.
 pub(crate) struct Grammar {
     pos: Vec<Pos>,
     endings: HashMap<char, Vec<Ending>>,
@@ -86,14 +81,10 @@ impl Grammar {
         self.pos(id).inflects
     }
 
-    /// The cheapest way for a word whose right id is `rid` to go on after the reading ends:
-    /// a kana ending or auxiliary of up to two kana, or nothing.
     pub fn follow(&self, rid: PosId) -> i32 {
         self.follow[usize::from(rid)]
     }
 
-    /// Calls `f(lid, rid, cost)` for each kana ending whose reading goes on from `kana`, the
-    /// okurigana typed so far.
     pub fn for_each_ending(&self, kana: &str, mut f: impl FnMut(PosId, PosId, i32)) {
         let Some(first) = kana.chars().next() else {
             return;
@@ -168,7 +159,6 @@ impl Grammar {
     }
 }
 
-/// What the dictionary form of an inflected word read `r` and spelled `s` can be.
 fn dictionary_forms(r: &str, s: &str) -> Vec<(String, String)> {
     let drop_last = |x: &str| {
         let mut chars = x.chars();
@@ -201,9 +191,7 @@ fn dictionary_forms(r: &str, s: &str) -> Vec<(String, String)> {
                 .map(|x| (format!("{r_stem}{x}"), format!("{s_stem}{x}"))),
         );
     }
-    // 一段: the stem, or a form that ends in れ, ろ or よ.
     forms.push((format!("{r}る"), format!("{s}る")));
-    // 形容詞: the stem with an ending.
     let endings = [
         ("れ", "る"),
         ("ろ", "る"),
@@ -247,8 +235,7 @@ pub(crate) fn is_hiragana(c: char) -> bool {
     ('ぁ'..='ゖ').contains(&c)
 }
 
-/// The letter SKK keys okurigana by: the consonant of the kana's row, or the vowel itself.
-/// `っ` is `t` and `ん` is `n`.
+/// The letter SKK keys okurigana by.
 pub(crate) fn consonant(c: char) -> char {
     const ROWS: [(char, &str); 19] = [
         ('k', "かきくけこ"),
