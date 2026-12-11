@@ -184,11 +184,10 @@ impl Converter {
     /// words, then SKK-JISYO.L's, then the rest by cost, then the kana typed. A bunsetsu in the
     /// middle of a sentence goes by cost alone.
     pub fn convert(&self, req: &Request) -> Vec<Segment> {
-        let history = self.history();
-        self.solve(req, Some(&history))
+        self.solve(req, &self.history())
     }
 
-    fn solve(&self, req: &Request, history: Option<&History>) -> Vec<Segment> {
+    fn solve(&self, req: &Request, history: &History) -> Vec<Segment> {
         let reading = req.reading;
         let at = char_starts(reading);
         let len = at.len() - 1;
@@ -201,9 +200,9 @@ impl Converter {
         let okuri = req.okuri.filter(|&o| o < len);
         let cut = first_end.filter(|&e| e < len);
         let marked_whole = from == 0 && cut.is_none();
-        let reseg = history
-            .filter(|_| marked_whole && okuri.is_none() && first_end.is_none())
-            .and_then(|h| h.reseg(reading));
+        let reseg = (marked_whole && okuri.is_none() && first_end.is_none())
+            .then(|| history.reseg(reading))
+            .flatten();
         let one_unit = marked_whole
             && (okuri.is_some() || first_end.is_some() || reseg.is_some_and(|r| r.len() == 1));
         let parts = self.registered_parts(reading, &at, from, okuri);
@@ -230,18 +229,16 @@ impl Converter {
                 rank::add_unspelled_words(&mut fillings, &listed, reading, rid);
             }
             rank::add_registered_words(&mut fillings, &registered, reading, rid);
-            if let Some(history) = history {
-                let lookup = Lookup {
-                    history,
-                    grammar: &self.grammar,
-                    dict: &self.dict,
-                    reading,
-                    okuri,
-                    context: req.left.text,
-                    unit: true,
-                };
-                lookup.apply(&mut fillings, self.dict.unknown_id());
-            }
+            let lookup = Lookup {
+                history,
+                grammar: &self.grammar,
+                dict: &self.dict,
+                reading,
+                okuri,
+                context: req.left.text,
+                unit: true,
+            };
+            lookup.apply(&mut fillings, self.dict.unknown_id());
             rank::order_unit(&mut fillings, &listed, &registered, registered_tier);
             fillings
         };
@@ -263,7 +260,7 @@ impl Converter {
             _ => {
                 let word_spans_reading = lattice.spans(0, len)
                     || !listed.is_empty()
-                    || history.is_some_and(|h| !h.nasi(reading).is_empty());
+                    || !history.nasi(reading).is_empty();
                 let mut whole = unit(one_unit || word_spans_reading);
                 let has_word = whole.first().is_some_and(|f| f.tier <= Tier::WordInflected);
                 if !one_unit && word_spans_reading && !has_word {
@@ -302,19 +299,17 @@ impl Converter {
                 for end in ends {
                     let any_inside = reseg.is_some() || (first_end.is_some() && start == from);
                     let mut fillings = lattice.fillings(start, end, any_inside);
-                    if let Some(history) = history {
-                        let lookup = Lookup {
-                            history,
-                            grammar: &self.grammar,
-                            dict: &self.dict,
-                            reading: sub(start, end),
-                            okuri: None,
-                            context: &context,
-                            unit: false,
-                        };
-                        lookup.apply(&mut fillings, self.dict.unknown_id());
-                        rank::sort(&mut fillings);
-                    }
+                    let lookup = Lookup {
+                        history,
+                        grammar: &self.grammar,
+                        dict: &self.dict,
+                        reading: sub(start, end),
+                        okuri: None,
+                        context: &context,
+                        unit: false,
+                    };
+                    lookup.apply(&mut fillings, self.dict.unknown_id());
+                    rank::sort(&mut fillings);
                     if let Some(f) = fillings.first() {
                         context.clone_from(&f.surface);
                     }
@@ -608,7 +603,7 @@ impl Converter {
                     okuri: None,
                     left: ctx.left(),
                 },
-                None,
+                &History::default(),
             );
             let moved = plain.iter().map(|s| s.end).ne(ends.iter().copied());
             history.set_reseg(&reading, moved.then_some(ends), stamp);
