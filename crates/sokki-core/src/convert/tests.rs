@@ -648,6 +648,37 @@ fn save_writes_the_user_dictionary_after_a_registration() {
 }
 
 #[test]
+fn saved_files_are_readable_by_the_user_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let history = dir.path().join("history.tsv");
+    let user_dict = dir.path().join("user-dict");
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&history)),
+    );
+    let modes = || {
+        [&history, &user_dict].map(|path| {
+            format!(
+                "{:o}",
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+            )
+        })
+    };
+    conv.register("てがみ", "letter");
+    conv.save().unwrap();
+    assert_eq!(modes(), ["600", "600"]);
+    for path in [&history, &user_dict] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    conv.register("gh", "GitHub");
+    conv.save().unwrap();
+    assert_eq!(modes(), ["600", "600"]);
+}
+
+#[test]
 fn a_word_registered_with_okurigana_saves_under_the_stem_and_its_consonant() {
     let dir = TempDir::new();
     let history = dir.path().join("history.tsv");
