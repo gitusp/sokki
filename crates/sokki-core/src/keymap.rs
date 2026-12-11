@@ -134,12 +134,6 @@ impl Keymap {
     }
 }
 
-impl Default for Keymap {
-    fn default() -> Self {
-        Self::with_overrides(&Tables::new()).expect("keymap.toml compiles")
-    }
-}
-
 /// Keys that pick from an open candidate window, one per candidate on a page: 1 to 9
 /// distinct printable characters.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]

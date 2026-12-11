@@ -132,15 +132,7 @@ impl Default for ConfigFile {
 
 impl Default for Config {
     fn default() -> Self {
-        let file = ConfigFile::default();
-        Config {
-            kana_rule: file.kana_rule,
-            candidate_labels: file.candidate_labels,
-            convert_triggers: file.convert_triggers,
-            date_formats: file.date_formats,
-            time_formats: file.time_formats,
-            keymap: Keymap::default(),
-        }
+        Config::from_file(ConfigFile::default()).expect("keymap.toml compiles")
     }
 }
 
@@ -156,22 +148,24 @@ impl Config {
 
     /// Parses the text of `config.toml`. `path` names the file in errors.
     pub(crate) fn parse(text: &str, path: PathBuf) -> Result<Self, ConfigError> {
-        let file: ConfigFile = match toml::from_str(text) {
+        let file = match toml::from_str(text) {
             Ok(file) => file,
             Err(source) => return Err(ConfigError::Toml { path, source }),
         };
-        let keymap =
-            Keymap::with_overrides(&file.keymap).map_err(|source| ConfigError::Keymap {
-                path,
-                source: Box::new(source),
-            })?;
+        Config::from_file(file).map_err(|source| ConfigError::Keymap {
+            path,
+            source: Box::new(source),
+        })
+    }
+
+    fn from_file(file: ConfigFile) -> Result<Self, KeymapError> {
         Ok(Config {
             kana_rule: file.kana_rule,
             candidate_labels: file.candidate_labels,
             convert_triggers: file.convert_triggers,
             date_formats: file.date_formats,
             time_formats: file.time_formats,
-            keymap,
+            keymap: Keymap::with_overrides(&file.keymap)?,
         })
     }
 
@@ -357,7 +351,7 @@ mod tests {
     fn registering_has_its_own_keys() {
         use crate::key::parse_key;
         use crate::keymap::{Action, Context};
-        let keymap = Keymap::default();
+        let keymap = Config::default().keymap;
         let action = |context, key| keymap.action(context, parse_key(key).unwrap());
         assert_eq!(action(Context::Converting, "C-r"), Some(Action::Register));
         assert_eq!(action(Context::Registering, "enter"), Some(Action::Commit));
@@ -390,7 +384,7 @@ mod tests {
     fn purging_has_its_own_keys() {
         use crate::key::parse_key;
         use crate::keymap::{Action, Context};
-        let keymap = Keymap::default();
+        let keymap = Config::default().keymap;
         let action = |context, key| keymap.action(context, parse_key(key).unwrap());
         assert_eq!(action(Context::Converting, "X"), Some(Action::Purge));
         assert_eq!(
