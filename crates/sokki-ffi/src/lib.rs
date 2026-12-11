@@ -108,12 +108,12 @@ pub enum EngineError {
     /// `system.dict` is missing or unreadable. `sokki dict build` writes it.
     #[error("{message}")]
     Dictionary { message: String },
-    /// `history.tsv` could not be read or written.
+    /// `history.tsv` or `user-dict` could not be read or written.
     #[error("{message}")]
-    History { message: String },
+    UserData { message: String },
 }
 
-/// The dictionary, tables, and learning history, shared by every session in the process.
+/// The dictionaries, tables, and learning history, shared by every session in the process.
 #[derive(uniffi::Object)]
 pub struct SokkiEngine(Arc<sokki_core::Engine>);
 
@@ -140,14 +140,12 @@ impl SokkiEngine {
         })
     }
 
-    /// Writes the learning history to `history.tsv`.
-    pub fn save_history(&self) -> Result<(), EngineError> {
-        self.0
-            .converter
-            .save_history()
-            .map_err(|e| EngineError::History {
-                message: format!("saving the history: {e}"),
-            })
+    /// Writes the learning history to `history.tsv`, and the user dictionary to `user-dict`
+    /// when a registration changed it.
+    pub fn save(&self) -> Result<(), EngineError> {
+        self.0.converter.save().map_err(|e| EngineError::UserData {
+            message: format!("saving: {e}"),
+        })
     }
 }
 
@@ -159,7 +157,7 @@ impl SokkiEngine {
             E::Dict { .. } => EngineError::Dictionary {
                 message: e.to_string(),
             },
-            E::History { .. } => EngineError::History {
+            E::History { .. } | E::UserDict { .. } => EngineError::UserData {
                 message: e.to_string(),
             },
         })?;

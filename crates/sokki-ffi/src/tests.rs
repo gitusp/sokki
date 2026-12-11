@@ -168,7 +168,7 @@ fn a_missing_dictionary_is_a_dictionary_error() {
 }
 
 #[test]
-fn save_history_writes_the_file() {
+fn save_writes_the_history() {
     let dirs = Dirs::new("history", true);
     let engine = Arc::new(dirs.engine().unwrap());
     let session = SokkiSession::new(Arc::clone(&engine));
@@ -176,7 +176,42 @@ fn save_history_writes_the_file() {
         session.handle_key(char_key(c));
     }
     session.handle_key(key(Key::Enter));
-    engine.save_history().unwrap();
+    engine.save().unwrap();
     let saved = std::fs::read_to_string(dirs.0.join("data/history.tsv")).unwrap();
     assert!(saved.contains("\t書\t"), "{saved}");
+}
+
+#[test]
+fn a_word_registered_with_ctrl_r_comes_back_after_a_save() {
+    let dirs = Dirs::new("register", true);
+    let engine = Arc::new(dirs.engine().unwrap());
+    let session = SokkiSession::new(Arc::clone(&engine));
+    let type_kyou = |session: &SokkiSession| {
+        for c in ["K", "y", "o", "u"] {
+            session.handle_key(char_key(c));
+        }
+        session.handle_key(key(Key::Space));
+    };
+    type_kyou(&session);
+    let ctrl_r = KeyEvent {
+        mods: Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        },
+        ..char_key("r")
+    };
+    session.handle_key(ctrl_r);
+    for c in ["l", "K", "Y", "O", "U"] {
+        session.handle_key(char_key(c));
+    }
+    assert_eq!(session.view().preedit[1].text, "[きょう: KYOU");
+    assert_eq!(session.handle_key(key(Key::Enter)).commit, "KYOU");
+    engine.save().unwrap();
+    let saved = std::fs::read_to_string(dirs.0.join("data/user-dict")).unwrap();
+    assert!(saved.contains("\nきょう /KYOU/\n"), "{saved}");
+
+    std::fs::remove_file(dirs.0.join("data/history.tsv")).unwrap();
+    let fresh = SokkiSession::new(Arc::new(dirs.engine().unwrap()));
+    type_kyou(&fresh);
+    assert_eq!(fresh.view().preedit[1].text, "KYOU");
 }

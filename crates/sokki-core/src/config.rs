@@ -76,6 +76,10 @@ impl Paths {
     pub fn history_file(&self) -> PathBuf {
         self.data_dir.join("history.tsv")
     }
+
+    pub fn user_dict(&self) -> PathBuf {
+        self.data_dir.join("user-dict")
+    }
 }
 
 /// Settings from `config.toml`, with defaults for what the file leaves out.
@@ -346,6 +350,39 @@ mod tests {
                 context: "ascii".into(),
                 action: "convert".into()
             }
+        );
+    }
+
+    #[test]
+    fn registering_has_its_own_keys() {
+        use crate::key::parse_key;
+        use crate::keymap::{Action, Context};
+        let keymap = Keymap::default();
+        let action = |context, key| keymap.action(context, parse_key(key).unwrap());
+        assert_eq!(action(Context::Converting, "C-r"), Some(Action::Register));
+        assert_eq!(action(Context::Registering, "enter"), Some(Action::Commit));
+        assert_eq!(action(Context::Registering, "C-g"), Some(Action::Cancel));
+        assert_eq!(action(Context::Registering, "bs"), Some(Action::DeleteBack));
+        assert_eq!(action(Context::Registering, "space"), None);
+        assert_eq!(
+            keymap_error(
+                "registering",
+                "[keymap.registering]\nregister = [\"C-r\"]\n"
+            ),
+            KeymapError::InvalidAction {
+                context: "registering".into(),
+                action: "register".into()
+            }
+        );
+        let moved = config_dir_with(
+            "registering-moved",
+            &[("config.toml", "[keymap.registering]\ncommit = [\"C-j\"]\n")],
+        );
+        let keymap = Config::load(&moved).unwrap().keymap;
+        let ctrl_j = parse_key("C-j").unwrap();
+        assert_eq!(
+            keymap.action(Context::Registering, ctrl_j),
+            Some(Action::Commit)
         );
     }
 

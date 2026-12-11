@@ -8,9 +8,9 @@ use std::sync::Arc;
 use jiff::civil::DateTime;
 
 use crate::config::{Config, ConfigError, Paths};
-use crate::convert::{Context, Converter, History};
+use crate::convert::{Context, Converter, Files, History};
 use crate::dates;
-use crate::dict::SystemDict;
+use crate::dict::{SystemDict, UserDict};
 use crate::kana::KanaTable;
 use crate::key::KeyEvent;
 use crate::view::View;
@@ -51,10 +51,16 @@ pub enum EngineError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("{path}: {source}")]
+    UserDict {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl Engine {
-    /// Loads `config.toml`, the kana rule file, `system.dict`, and `history.tsv` from XDG paths.
+    /// Loads `config.toml`, the kana rule file, `system.dict`, `history.tsv`, and `user-dict`
+    /// from XDG paths. `Converter::save` writes the last two back.
     pub fn load(paths: &Paths) -> Result<Self, EngineError> {
         let config = Config::load(paths)?;
         let kana = config.load_kana_table(paths)?;
@@ -68,10 +74,20 @@ impl Engine {
             path: history_path.clone(),
             source,
         })?;
+        let user_dict_path = paths.user_dict();
+        let user_dict =
+            UserDict::load(&user_dict_path).map_err(|source| EngineError::UserDict {
+                path: user_dict_path.clone(),
+                source,
+            })?;
+        let files = Files {
+            history: history_path,
+            user_dict: user_dict_path,
+        };
         Ok(Engine {
             config,
             kana,
-            converter: Converter::new(dict, history, Some(history_path)),
+            converter: Converter::new(dict, history, user_dict, Some(files)),
             now: dates::local_now,
         })
     }
@@ -115,16 +131,19 @@ impl Session {
             .view(self.mode, &self.engine.config.candidate_labels)
     }
 
+    /// The mode keys go in: while registering a word, the mode the word is typed in.
     pub fn mode(&self) -> InputMode {
-        self.mode
+        self.state.mode(self.mode)
     }
 
     /// Switches mode, as from a frontend's mode menu or the JIS kana and eisu keys.
-    /// Commits any composition first.
+    /// Commits any composition first. While registering a word, it switches the mode the word
+    /// is typed in, and the composition there joins the word.
     pub fn set_mode(&mut self, mode: InputMode) -> Response {
-        let response = self.flush();
-        self.mode = mode;
-        response
+        let state = std::mem::take(&mut self.state);
+        let mut step = Step::new(&self.engine, &mut self.mode, &mut self.context);
+        self.state = step.set_mode(state, mode);
+        step.out
     }
 
     /// Commits whatever is being composed, as when the text field loses focus.

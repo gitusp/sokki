@@ -20,6 +20,8 @@ pub enum Context {
     Abbrev,
     /// `▼`, of kana or of abbrev.
     Converting,
+    /// Registering a word, for the keys the input inside the registration does not take.
+    Registering,
 }
 
 /// A command a key triggers. `docs/design.md` describes each one per context.
@@ -60,6 +62,9 @@ pub enum Action {
     /// Picks the focused segment's katakana, or its hiragana when the katakana is selected.
     ToggleKana,
     BackToComposing,
+    /// Starts registering a word for the focused bunsetsu's reading, as SKK does past the last
+    /// candidate.
+    Register,
 }
 
 /// `[keymap.<context>]` tables as written: context name, then action name, then keys.

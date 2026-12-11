@@ -244,3 +244,171 @@ fn every_pos_id_keeps_its_id_def_name() {
         assert_eq!(dict.pos_name(id as PosId), *name);
     }
 }
+
+mod user_dict {
+    use super::*;
+
+    const WRITTEN: &str = r#";; -*- mode: fundamental; coding: utf-8 -*-
+;; okuri-ari entries.
+かk /書/[く/書/]/
+;; okuri-nasi entries.
+;; a comment
+そっき /sokki;the IME/速記/sokki/
+すら /(concat "a\057b\073c")/(concat "q\"\\")/(skk-version)/(concat "x" " y")/
+いお /(concat "I\057O")/
+"#;
+
+    fn dict_with(dir: &TempDir, text: &str) -> (std::path::PathBuf, UserDict) {
+        let path = dir.path().join("user-dict");
+        std::fs::write(&path, text).unwrap();
+        let dict = UserDict::load(&path).unwrap();
+        (path, dict)
+    }
+
+    #[test]
+    fn a_missing_file_is_an_empty_dictionary() {
+        let dir = TempDir::new();
+        let dict = UserDict::load(&dir.path().join("user-dict")).unwrap();
+        assert!(dict.words("そっき").is_empty());
+    }
+
+    #[test]
+    fn words_drop_annotations_repeats_and_lisp_but_read_concat() {
+        let dir = TempDir::new();
+        let (_, dict) = dict_with(&dir, WRITTEN);
+        assert_eq!(dict.words("そっき"), ["sokki", "速記"]);
+        assert_eq!(dict.words("すら"), ["a/b;c", "q\"\\", "x y"]);
+        assert_eq!(dict.words("いお"), ["I/O"]);
+        assert!(dict.words("かk").is_empty());
+        assert!(dict.words("そ").is_empty());
+    }
+
+    #[test]
+    fn okuri_ari_words_leave_out_the_blocks_for_one_okurigana() {
+        let dir = TempDir::new();
+        let (_, dict) = dict_with(&dir, ";; okuri-ari entries.\nかk /書/[く/描/]/欠/\n");
+        assert_eq!(dict.okuri_words("かk"), ["書", "欠"]);
+        assert!(dict.okuri_words("か").is_empty());
+        assert!(dict.words("かk").is_empty());
+    }
+
+    #[test]
+    fn an_okuri_ari_registration_goes_first_and_saves_under_okuri_ari() {
+        let dir = TempDir::new();
+        let (path, mut dict) = dict_with(&dir, WRITTEN);
+        dict.register_okuri("ほげr", "歩解");
+        dict.register_okuri("かk", "掻");
+        dict.register_okuri("かk", "書");
+        assert_eq!(dict.okuri_words("ほげr"), ["歩解"]);
+        assert_eq!(dict.okuri_words("かk"), ["書", "掻"]);
+        assert!(dict.words("ほげr").is_empty());
+        dict.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            saved.contains(
+                "\n;; okuri-ari entries.\nかk /書/掻/[く/書/]/\nほげr /歩解/\n;; okuri-nasi entries.\n"
+            ),
+            "{saved}"
+        );
+    }
+
+    #[test]
+    fn entries_before_a_marker_are_okuri_nasi() {
+        let dir = TempDir::new();
+        let (_, dict) = dict_with(&dir, "ぐぐ /ググ/\n");
+        assert_eq!(dict.words("ぐぐ"), ["ググ"]);
+    }
+
+    #[test]
+    fn a_registered_word_comes_first_and_one_already_there_moves() {
+        let dir = TempDir::new();
+        let (_, mut dict) = dict_with(&dir, WRITTEN);
+        dict.register("ぐぐ", "ググ");
+        dict.register("ぐぐ", "Google");
+        assert_eq!(dict.words("ぐぐ"), ["Google", "ググ"]);
+        dict.register("そっき", "速記");
+        assert_eq!(dict.words("そっき"), ["速記", "sokki"]);
+        dict.register("そっき", "sokki");
+        assert_eq!(dict.words("そっき"), ["sokki", "速記"]);
+    }
+
+    #[test]
+    fn a_save_writes_every_entry_sorted_by_reading_as_the_file_wrote_it() {
+        let dir = TempDir::new();
+        let (path, mut dict) = dict_with(&dir, WRITTEN);
+        dict.register("ぐぐ", "ググ");
+        dict.register("すら", "速記");
+        dict.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            saved,
+            r#";; -*- mode: fundamental; coding: utf-8 -*-
+;; okuri-ari entries.
+かk /書/[く/書/]/
+;; okuri-nasi entries.
+いお /(concat "I\057O")/
+ぐぐ /ググ/
+すら /速記/(concat "a\057b\073c")/(concat "q\"\\")/(skk-version)/(concat "x" " y")/
+そっき /sokki;the IME/速記/sokki/
+"#
+        );
+        let loaded = UserDict::load(&path).unwrap();
+        assert_eq!(loaded.words("ぐぐ"), ["ググ"]);
+        assert_eq!(loaded.words("すら"), ["速記", "a/b;c", "q\"\\", "x y"]);
+    }
+
+    #[test]
+    fn a_word_the_line_format_would_misread_is_saved_in_concat() {
+        let dir = TempDir::new();
+        let path = dir.path().join("sub").join("user-dict");
+        let mut dict = UserDict::load(&path).unwrap();
+        let words = ["a/b", "x;y", "(note)", "c:\\d \"e\""];
+        for word in words.iter().rev() {
+            dict.register("ためし", word);
+        }
+        dict.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            saved.contains(
+                r#"ためし /(concat "a\057b")/(concat "x\073y")/(concat "(note)")/c:\d "e"/"#
+            ),
+            "{saved}"
+        );
+        let loaded = UserDict::load(&path).unwrap();
+        assert_eq!(loaded.words("ためし"), words);
+    }
+
+    #[test]
+    fn a_word_that_opens_like_an_okurigana_block_stays_a_word() {
+        let dir = TempDir::new();
+        let path = dir.path().join("user-dict");
+        let mut dict = UserDict::load(&path).unwrap();
+        dict.register("wip", "作業中");
+        dict.register("wip", "[WIP]");
+        dict.register("wip", "[WIP]");
+        assert_eq!(dict.words("wip"), ["[WIP]", "作業中"]);
+        dict.save(&path).unwrap();
+        assert_eq!(
+            UserDict::load(&path).unwrap().words("wip"),
+            ["[WIP]", "作業中"]
+        );
+    }
+
+    #[test]
+    fn a_save_leaves_the_file_alone_until_a_registration() {
+        let dir = TempDir::new();
+        let (path, mut dict) = dict_with(&dir, WRITTEN);
+        dict.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), WRITTEN);
+        std::fs::write(&path, "edited by hand\n").unwrap();
+        dict.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited by hand\n");
+        dict.register("ぐぐ", "ググ");
+        dict.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("\nぐぐ /ググ/\n"), "{saved}");
+        let missing = dir.path().join("never-registered");
+        UserDict::load(&missing).unwrap().save(&missing).unwrap();
+        assert!(!missing.exists());
+    }
+}

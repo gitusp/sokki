@@ -1,5 +1,6 @@
-use super::testing::{TempDir, mini_converter, mini_dict};
+use super::testing::{TempDir, files, mini_converter, mini_dict};
 use super::*;
+use crate::dict::UserDict;
 
 fn request<'a>(reading: &'a str, left: Left<'a>) -> Request<'a> {
     Request {
@@ -470,7 +471,12 @@ fn an_abbrev_learns_its_word_after_each_left_bunsetsu() {
 fn learning_survives_a_save_and_load() {
     let dir = TempDir::new();
     let path = dir.path().join("sub").join("history.tsv");
-    let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&path)),
+    );
     let left = "tab\tand\nline";
     let mut ctx = Context::default();
     conv.commit_direct(&mut ctx, left);
@@ -490,9 +496,14 @@ fn learning_survives_a_save_and_load() {
             rid: 0,
         },
     );
-    conv.save_history().unwrap();
+    conv.save().unwrap();
 
-    let loaded = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
+    let loaded = Converter::new(
+        mini_dict(),
+        History::load(&path).unwrap(),
+        UserDict::default(),
+        None,
+    );
     assert_eq!(top(&loaded, START, "かく", Some(1)), "欠く");
     let mut after_left = Context::default();
     loaded.commit_direct(&mut after_left, left);
@@ -519,7 +530,12 @@ fn a_format_1_history_is_learned_again_with_the_bunsetsu_before_each_choice() {
     let dir = TempDir::new();
     let path = dir.path().join("history.tsv");
     std::fs::write(&path, FORMAT_1).unwrap();
-    let conv = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
+    let conv = Converter::new(
+        mini_dict(),
+        History::load(&path).unwrap(),
+        UserDict::default(),
+        None,
+    );
     let picture = after(&conv, "え", "絵", "を");
     assert_eq!(top(&conv, picture.left(), "かく", Some(1)), "書く");
     assert_eq!(top(&conv, START, "かく", Some(1)), "描く", "the newest");
@@ -537,17 +553,23 @@ fn the_first_save_after_a_migration_keeps_the_format_1_file() {
     let conv = Converter::new(
         mini_dict(),
         History::load(&path).unwrap(),
-        Some(path.clone()),
+        UserDict::default(),
+        Some(files(&path)),
     );
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), FORMAT_1);
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.starts_with("# sokki history 2\n"), "{saved}");
 
     choose(&conv, &mut Context::default(), "かんじ", None, "漢字");
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), FORMAT_1);
-    let loaded = Converter::new(mini_dict(), History::load(&path).unwrap(), None);
+    let loaded = Converter::new(
+        mini_dict(),
+        History::load(&path).unwrap(),
+        UserDict::default(),
+        None,
+    );
     assert_eq!(top(&loaded, START, "かんじ", None), "漢字");
     let picture = after(&loaded, "え", "絵", "を");
     assert_eq!(top(&loaded, picture.left(), "かく", Some(1)), "書く");
@@ -563,9 +585,10 @@ fn a_migration_never_overwrites_a_backup() {
     let conv = Converter::new(
         mini_dict(),
         History::load(&path).unwrap(),
-        Some(path.clone()),
+        UserDict::default(),
+        Some(files(&path)),
     );
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     assert_eq!(
         std::fs::read_to_string(&backup).unwrap(),
         "an older backup\n"
@@ -576,15 +599,21 @@ fn a_migration_never_overwrites_a_backup() {
 fn a_format_2_history_saves_without_a_backup() {
     let dir = TempDir::new();
     let path = dir.path().join("history.tsv");
-    let conv = Converter::new(mini_dict(), History::default(), Some(path.clone()));
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&path)),
+    );
     choose(&conv, &mut Context::default(), "かんじ", None, "幹事");
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     let conv = Converter::new(
         mini_dict(),
         History::load(&path).unwrap(),
-        Some(path.clone()),
+        UserDict::default(),
+        Some(files(&path)),
     );
-    conv.save_history().unwrap();
+    conv.save().unwrap();
     assert!(!dir.path().join("history.tsv.v1.bak").exists());
 }
 
@@ -592,13 +621,59 @@ fn a_format_2_history_saves_without_a_backup() {
 fn a_missing_history_file_is_an_empty_history() {
     let dir = TempDir::new();
     let history = History::load(&dir.path().join("none.tsv")).unwrap();
-    let conv = Converter::new(mini_dict(), history, None);
+    let conv = Converter::new(mini_dict(), history, UserDict::default(), None);
     assert_eq!(top(&conv, START, "かんじ", None), "感じ");
 }
 
 #[test]
+fn save_writes_the_user_dictionary_after_a_registration() {
+    let dir = TempDir::new();
+    let history = dir.path().join("history.tsv");
+    let user_dict = dir.path().join("user-dict");
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&history)),
+    );
+    conv.save().unwrap();
+    assert!(history.exists());
+    assert!(!user_dict.exists());
+    conv.register("てがみ", "letter");
+    conv.register("gh", "GitHub");
+    conv.save().unwrap();
+    let saved = UserDict::load(&user_dict).unwrap();
+    assert_eq!(saved.words("てがみ"), ["letter"]);
+    assert_eq!(saved.words("gh"), ["GitHub"]);
+}
+
+#[test]
+fn a_word_registered_with_okurigana_saves_under_the_stem_and_its_consonant() {
+    let dir = TempDir::new();
+    let history = dir.path().join("history.tsv");
+    let conv = Converter::new(
+        mini_dict(),
+        History::default(),
+        UserDict::default(),
+        Some(files(&history)),
+    );
+    conv.register_okuri("ほげる", 2, "歩解");
+    conv.register_okuri("ほげった", 2, "歩解");
+    conv.save().unwrap();
+    let saved = UserDict::load(&dir.path().join("user-dict")).unwrap();
+    assert_eq!(saved.okuri_words("ほげr"), ["歩解"]);
+    assert_eq!(saved.okuri_words("ほげt"), ["歩解"]);
+    assert!(saved.words("ほげ").is_empty());
+}
+
+#[test]
 fn the_oldest_learning_goes_first_past_the_cap() {
-    let conv = Converter::new(mini_dict(), History::with_cap(10), None);
+    let conv = Converter::new(
+        mini_dict(),
+        History::with_cap(10),
+        UserDict::default(),
+        None,
+    );
     let full_width = |text: &str| conv.convert_abbrev(text, START).candidates[1].clone();
     for i in 0..11 {
         let text = format!("a{i}");
@@ -763,4 +838,174 @@ fn the_left_bunsetsu_reorders_a_tier_but_never_crosses_one() {
     let after_picture = find(&picture[0], "絵を").as_left();
     assert_eq!(top(&conv, after_picture, "うり", None), "瓜");
     assert_eq!(top(&conv, after_picture, "うり", Some(1)), "売り");
+}
+
+#[test]
+fn a_registered_word_comes_before_every_word_skk_jisyo_lists() {
+    let conv = mini_converter();
+    conv.register("てがみ", "letter");
+    assert_eq!(
+        &listed(&conv, START, "てがみ", None)[..2],
+        ["letter", "手紙"]
+    );
+    let picture = conv.convert(&request("えを", START));
+    let after_picture = find(&picture[0], "絵を").as_left();
+    assert_eq!(top(&conv, after_picture, "てがみ", None), "letter");
+}
+
+#[test]
+fn registered_kana_is_a_word_too() {
+    let conv = mini_converter();
+    conv.register("かんじ", "カンジ");
+    assert_eq!(top(&conv, START, "かんじ", None), "カンジ");
+    conv.register("ぐぐ", "ググ");
+    assert_eq!(listed(&conv, START, "ぐぐ", None)[0], "ググ");
+}
+
+#[test]
+fn the_newest_registered_word_comes_first() {
+    let conv = mini_converter();
+    conv.register("かんじ", "寛治");
+    conv.register("かんじ", "カンジ");
+    assert_eq!(
+        &listed(&conv, START, "かんじ", None)[..2],
+        ["カンジ", "寛治"]
+    );
+    conv.register("かんじ", "寛治");
+    assert_eq!(
+        &listed(&conv, START, "かんじ", None)[..2],
+        ["寛治", "カンジ"]
+    );
+}
+
+#[test]
+fn a_word_learned_for_the_reading_comes_before_a_registered_one() {
+    let conv = mini_converter();
+    conv.register("かんじ", "カンジ");
+    choose(&conv, &mut Context::default(), "かんじ", None, "漢字");
+    assert_eq!(
+        &listed(&conv, START, "かんじ", None)[..2],
+        ["漢字", "カンジ"]
+    );
+    choose(&conv, &mut Context::default(), "かんじ", None, "カンジ");
+    assert_eq!(
+        &listed(&conv, START, "かんじ", None)[..2],
+        ["カンジ", "漢字"]
+    );
+}
+
+#[test]
+fn a_registered_word_is_not_a_word_with_okurigana() {
+    let conv = mini_converter();
+    conv.register("かく", "KAKU");
+    assert_eq!(top(&conv, START, "かく", None), "KAKU");
+    let with_okurigana = listed(&conv, START, "かく", Some(1));
+    assert_eq!(with_okurigana[0], "書く");
+    assert!(!with_okurigana.contains(&"KAKU".to_string()));
+}
+
+#[test]
+fn a_registered_abbrev_word_comes_first_until_another_is_learned() {
+    let conv = mini_converter();
+    conv.register("interface", "IF");
+    let abbrev = conv.convert_abbrev("interface", START);
+    assert_eq!(
+        surfaces(&abbrev),
+        [
+            "IF",
+            "インターフェース",
+            "インタフェース",
+            "界面",
+            "interface",
+            "ｉｎｔｅｒｆａｃｅ"
+        ]
+    );
+    conv.commit_abbrev(&mut Context::default(), "interface", &abbrev.candidates[3]);
+    let abbrev = conv.convert_abbrev("interface", START);
+    assert_eq!(&surfaces(&abbrev)[..2], ["界面", "IF"]);
+    conv.register("rust", "Rust");
+    assert_eq!(
+        surfaces(&conv.convert_abbrev("rust", START)),
+        ["Rust", "rust", "ｒｕｓｔ"]
+    );
+}
+
+#[test]
+fn a_word_registered_for_a_reading_no_entry_has_converts_in_a_sentence() {
+    let conv = mini_converter();
+    conv.register("そっき", "sokki");
+    let segments = conv.convert(&request("そっきをつかう", START));
+    assert_eq!(tops(&segments)[0], (0, 4, "sokkiを"));
+    let segments = conv.convert(&request("えをそっきでかく", START));
+    assert_eq!(tops(&segments)[1], (2, 6, "sokkiで"));
+}
+
+#[test]
+fn a_registered_word_takes_the_place_of_a_noun_read_the_same() {
+    let conv = mini_converter();
+    conv.register("かく", "KAKU");
+    let segments = conv.convert(&request("かくのぶんれつ", START));
+    assert_eq!(segments[0].candidates[0].surface, "KAKUの");
+}
+
+#[test]
+fn a_registered_word_gives_way_in_a_sentence_to_a_word_of_another_kind() {
+    let conv = mini_converter();
+    let sentence = "きょうはいいてんきですね";
+    let before = top(&conv, START, sentence, None);
+    conv.register("きょう", "KYOU");
+    assert_eq!(top(&conv, START, sentence, None), before);
+    assert_eq!(listed(&conv, START, "きょう", None)[0], "KYOU");
+}
+
+#[test]
+fn a_registered_word_never_crosses_the_bunsetsu_the_user_sized() {
+    let conv = mini_converter();
+    conv.register("そっき", "sokki");
+    assert!(top(&conv, START, "そっきをつかう", None).starts_with("sokki"));
+    let sized = conv.convert(&Request {
+        first_end: Some(2),
+        ..request("そっきをつかう", START)
+    });
+    assert_eq!(sized[0].end, 2);
+    assert!(sized.iter().all(|s| !surfaces(s).contains(&"sokki")));
+}
+
+#[test]
+fn a_word_registered_with_okurigana_comes_first_with_any_kana_of_its_consonant() {
+    let conv = mini_converter();
+    conv.register_okuri("ほげる", 2, "歩解");
+    assert_eq!(listed(&conv, START, "ほげる", Some(2))[0], "歩解る");
+    assert_eq!(listed(&conv, START, "ほげれ", Some(2))[0], "歩解れ");
+    let other_consonant = listed(&conv, START, "ほげった", Some(2));
+    assert!(!other_consonant.iter().any(|s| s.starts_with("歩解")));
+    let without_okurigana = conv.convert(&request("ほげる", START));
+    assert!(
+        without_okurigana
+            .iter()
+            .all(|s| !surfaces(s).contains(&"歩解る"))
+    );
+}
+
+#[test]
+fn a_word_registered_with_okurigana_comes_first_until_another_is_learned() {
+    let conv = mini_converter();
+    assert_eq!(listed(&conv, START, "かく", Some(1))[0], "書く");
+    conv.register_okuri("かく", 1, "画");
+    assert_eq!(
+        &listed(&conv, START, "かく", Some(1))[..2],
+        ["画く", "書く"]
+    );
+    choose(&conv, &mut Context::default(), "かく", Some(1), "書く");
+    assert_eq!(
+        &listed(&conv, START, "かく", Some(1))[..2],
+        ["書く", "画く"]
+    );
+}
+
+#[test]
+fn a_word_registered_with_okurigana_ends_a_sentence_typed_with_okurigana() {
+    let conv = mini_converter();
+    conv.register_okuri("ほげる", 2, "歩解");
+    assert_eq!(top(&conv, START, "きょうはほげる", Some(6)), "今日は歩解る");
 }

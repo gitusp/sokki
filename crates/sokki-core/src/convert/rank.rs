@@ -9,13 +9,15 @@ const KATA_MARGIN: i32 = 1000;
 pub(crate) const K_WORD: i32 = 1000;
 const TIER0_SHOWN: usize = 40;
 const SKK_ONLY: i32 = 10_000_000;
+const REGISTERED: i32 = -SKK_ONLY;
 
 /// Where a candidate of a reading the user marked off as one unit goes. A tier is a rule, not a
 /// preference: nothing in a later tier comes before an earlier one, whatever the costs, the
 /// context, or the learning say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tier {
-    /// A word SKK-JISYO.L lists for the reading, as SKK would show it.
+    /// A word the user registered for a reading without okurigana, newest first, then a word
+    /// SKK-JISYO.L lists for it, as SKK would show it.
     Word,
     /// A word SKK-JISYO.L lists that inflects with a kana ending, as 売り. A word without
     /// okurigana comes first.
@@ -92,7 +94,26 @@ pub(crate) fn add_unspelled_words(
     }
 }
 
-pub(crate) fn order_unit(fillings: &mut Vec<Filling>, listed: &[&str]) {
+pub(crate) fn add_registered_words(
+    fillings: &mut Vec<Filling>,
+    registered: &[String],
+    reading: &str,
+    rid: PosId,
+) {
+    for word in registered {
+        if fillings.iter().all(|f| f.surface != *word) {
+            let kana = Kana::of(word, reading);
+            fillings.push(Filling::unspelled(word.clone(), rid, REGISTERED, kana));
+        }
+    }
+}
+
+pub(crate) fn order_unit(
+    fillings: &mut Vec<Filling>,
+    listed: &[&str],
+    registered: &[String],
+    registered_tier: Tier,
+) {
     let hiragana = fillings
         .iter()
         .filter(|f| f.kana == Some(Kana::Hiragana))
@@ -112,7 +133,10 @@ pub(crate) fn order_unit(fillings: &mut Vec<Filling>, listed: &[&str]) {
             || (f.kana == Some(Kana::Katakana) && hiragana <= f.cost + KATA_MARGIN);
         f.unit_cost = f.cost;
         f.tier = Tier::Fallback;
-        if f.kana.is_some() && (f.learned.is_some() || f.discount > 0) {
+        if let Some(newer) = registered.iter().position(|w| *w == f.surface) {
+            f.tier = registered_tier;
+            f.cost = REGISTERED + newer as i32;
+        } else if f.kana.is_some() && (f.learned.is_some() || f.discount > 0) {
             // Kana the user committed is what was typed, and it is always there.
             f.tier = Tier::Word;
         } else if as_typed {
