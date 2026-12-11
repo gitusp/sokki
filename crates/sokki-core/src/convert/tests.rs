@@ -910,3 +910,44 @@ fn a_registered_abbrev_word_comes_first_until_another_is_learned() {
         ["Rust", "rust", "ｒｕｓｔ"]
     );
 }
+
+#[test]
+fn a_word_registered_for_a_reading_no_entry_has_converts_in_a_sentence() {
+    let conv = mini_converter();
+    conv.register("そっき", "sokki");
+    let segments = conv.convert(&request("そっきをつかう", START));
+    assert_eq!(tops(&segments)[0], (0, 4, "sokkiを"));
+    let segments = conv.convert(&request("えをそっきでかく", START));
+    assert_eq!(tops(&segments)[1], (2, 6, "sokkiで"));
+}
+
+#[test]
+fn a_registered_word_takes_the_place_of_a_noun_read_the_same() {
+    let conv = mini_converter();
+    conv.register("かく", "KAKU");
+    let segments = conv.convert(&request("かくのぶんれつ", START));
+    assert_eq!(segments[0].candidates[0].surface, "KAKUの");
+}
+
+#[test]
+fn a_registered_word_gives_way_in_a_sentence_to_a_word_of_another_kind() {
+    let conv = mini_converter();
+    let sentence = "きょうはいいてんきですね";
+    let before = top(&conv, START, sentence, None);
+    conv.register("きょう", "KYOU");
+    assert_eq!(top(&conv, START, sentence, None), before);
+    assert_eq!(listed(&conv, START, "きょう", None)[0], "KYOU");
+}
+
+#[test]
+fn a_registered_word_never_crosses_the_bunsetsu_the_user_sized() {
+    let conv = mini_converter();
+    conv.register("そっき", "sokki");
+    assert!(top(&conv, START, "そっきをつかう", None).starts_with("sokki"));
+    let sized = conv.convert(&Request {
+        first_end: Some(2),
+        ..request("そっきをつかう", START)
+    });
+    assert_eq!(sized[0].end, 2);
+    assert!(sized.iter().all(|s| !surfaces(s).contains(&"sokki")));
+}
