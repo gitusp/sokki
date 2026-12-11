@@ -156,7 +156,7 @@ fn the_kana_forms_connect_as_the_dictionary_word_spelled_that_way() {
     let conv = mini_converter();
     let reading = "かく";
     let mut words = Vec::new();
-    conv.dict().for_each_prefix(reading, |end, e| {
+    conv.dict.for_each_prefix(reading, |end, e| {
         if end == reading.len() {
             words.push((e.surface, e.rid));
         }
@@ -343,7 +343,7 @@ fn learning_never_lifts_a_word_out_of_its_tier() {
     choose(&conv, &mut ctx, "ます", None, "増す");
     let list = listed(&conv, START, "ます", None);
     assert_eq!(list[0], "鱒");
-    let words = conv.dict().skk_words("ます");
+    let words = conv.dict.skk_words("ます");
     let first_fallback = list.iter().find(|s| !words.contains(&s.as_str()));
     assert_eq!(first_fallback.map(String::as_str), Some("増す"), "{list:?}");
 
@@ -874,7 +874,7 @@ fn a_reading_marked_off_whole_puts_the_words_skk_jisyo_lists_first() {
 fn what_skk_jisyo_does_not_list_comes_after_every_word_it_lists() {
     let conv = mini_converter();
     let list = listed(&conv, START, "ます", None);
-    let words = conv.dict().skk_words("ます");
+    let words = conv.dict.skk_words("ます");
     let fallback = position(&list, "増す");
     for word in list.iter().filter(|s| words.contains(&s.as_str())) {
         assert!(

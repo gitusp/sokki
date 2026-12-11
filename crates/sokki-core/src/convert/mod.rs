@@ -64,13 +64,6 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(bunsetsu: &str, rid: PosId) -> Self {
-        Context {
-            bunsetsu: bunsetsu.to_string(),
-            rid,
-        }
-    }
-
     pub fn left(&self) -> Left<'_> {
         Left {
             text: &self.bunsetsu,
@@ -171,10 +164,6 @@ impl Converter {
             user_dict: Mutex::new(user_dict),
             files,
         }
-    }
-
-    pub fn dict(&self) -> &SystemDict {
-        &self.dict
     }
 
     fn history(&self) -> MutexGuard<'_, History> {
