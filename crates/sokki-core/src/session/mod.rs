@@ -46,13 +46,9 @@ pub enum EngineError {
         path: PathBuf,
         source: crate::dict::DictError,
     },
+    /// `history.tsv` or `user-dict` could not be read.
     #[error("{path}: {source}")]
-    History {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-    #[error("{path}: {source}")]
-    UserDict {
+    UserData {
         path: PathBuf,
         source: std::io::Error,
     },
@@ -70,13 +66,13 @@ impl Engine {
             source,
         })?;
         let history_path = paths.history_file();
-        let history = History::load(&history_path).map_err(|source| EngineError::History {
+        let history = History::load(&history_path).map_err(|source| EngineError::UserData {
             path: history_path.clone(),
             source,
         })?;
         let user_dict_path = paths.user_dict();
         let user_dict =
-            UserDict::load(&user_dict_path).map_err(|source| EngineError::UserDict {
+            UserDict::load(&user_dict_path).map_err(|source| EngineError::UserData {
                 path: user_dict_path.clone(),
                 source,
             })?;

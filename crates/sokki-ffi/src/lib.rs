@@ -158,7 +158,7 @@ impl SokkiEngine {
             E::Dict { .. } => EngineError::Dictionary {
                 message: e.to_string(),
             },
-            E::History { .. } | E::UserDict { .. } => EngineError::UserData {
+            E::UserData { .. } => EngineError::UserData {
                 message: e.to_string(),
             },
         })?;
