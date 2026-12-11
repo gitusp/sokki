@@ -340,7 +340,7 @@ prev_candidate = ["S-space", "up", "C-p"]
 - SKK-JISYO.L の `okuri_nasi` の見出しから候補の並びへの `fst::Map` と、候補の配列。候補の文字列は表記の文字列領域に入れる。`#` (数値変換の印) を含まない見出しを、かなも ASCII もすべて残す。空の候補、`(` で始まる候補 (Lisp)、制御文字を含む候補、重複は除く。候補の順は辞書のまま。`SystemDict::skk_words` で引く
 - `id.def` の品詞名。`SystemDict::pos_name` で引く
 
-ヘッダーには形式の版があります。今の版は 5 です。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。`sokki dict check` は、今の sokki が辞書を読めるかを確かめます。
+ヘッダーには形式の版があります。今の版は 5 です。版の違うファイルは開かず、`sokki dict build` で作り直すように伝えます。`sokki dict check` は、今の sokki が辞書を読めるかと、2 つの索引 (`fst::Map`) のチェックサムが合うかを確かめます。
 
 ### ユーザー辞書
 

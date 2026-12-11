@@ -39,7 +39,9 @@ pub fn dict(mut args: Vec<String>) -> Result<(), String> {
     match args.as_slice() {
         [cmd] if cmd == "build" => {}
         [cmd] if cmd == "check" && mozc.is_none() => {
-            open_dict(&paths)?;
+            open_dict(&paths)?
+                .verify()
+                .map_err(dict_error(&paths.system_dict()))?;
             println!("{}: ok", paths.system_dict().display());
             return Ok(());
         }
@@ -142,9 +144,13 @@ fn read_source(dir: &Path, skk_jisyo: &Path) -> Result<Source, String> {
     })
 }
 
+fn dict_error(path: &Path) -> impl Fn(dict::DictError) -> String + '_ {
+    move |e| format!("{}: {e}. {}", path.display(), e.remedy())
+}
+
 fn open_dict(paths: &Paths) -> Result<SystemDict, String> {
     let path = paths.system_dict();
-    SystemDict::open(&path).map_err(|e| format!("{}: {e}. {}", path.display(), e.remedy()))
+    SystemDict::open(&path).map_err(dict_error(&path))
 }
 
 fn convert_from_start(converter: &Converter, reading: &str) -> Vec<Segment> {
