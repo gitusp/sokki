@@ -31,8 +31,10 @@ impl Drop for Dirs {
 
 fn mini_dict() -> Vec<u8> {
     let connection: String = include_bytes!("../../sokki-core/testdata/mini/connection.bin")
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]).to_string() + "\n")
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| i16::from_le_bytes(c).to_string() + "\n")
         .collect();
     let source = sokki_core::dict::Source {
         id_def: include_str!("../../sokki-core/testdata/mini/id.def").into(),
