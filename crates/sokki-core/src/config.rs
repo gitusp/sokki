@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::dates::{self, DateFormat};
 use crate::keymap::{self, CandidateLabels, Keymap, KeymapError};
 
 /// XDG base directories for sokki. Each variable is honored only when it holds an absolute
@@ -90,6 +91,12 @@ pub struct Config {
     /// the reading with some reading before it, as `、` or `。`. The character follows the
     /// conversion and is not part of the reading. Empty by default, which turns this off.
     pub convert_triggers: String,
+    /// Patterns for the date that the abbrev `today`, `yesterday` and `tomorrow` list first.
+    /// `%Y-%m-%d`, `%Y/%m/%d` and `%Y年%-m月%-d日(%a)` by default. Empty turns them off.
+    pub date_formats: Vec<DateFormat>,
+    /// Patterns for the time that the abbrev `now` lists first. `%H:%M` and `%-H時%-M分` by
+    /// default. Empty turns it off.
+    pub time_formats: Vec<DateFormat>,
     /// The bindings in `keymap.toml` with the file's `[keymap.<context>]` tables over them.
     pub keymap: Keymap,
 }
@@ -101,6 +108,8 @@ struct ConfigFile {
     kana_rule: String,
     candidate_labels: CandidateLabels,
     convert_triggers: String,
+    date_formats: Vec<DateFormat>,
+    time_formats: Vec<DateFormat>,
     keymap: keymap::Tables,
 }
 
@@ -110,6 +119,8 @@ impl Default for ConfigFile {
             kana_rule: "kana-rule.conf".into(),
             candidate_labels: CandidateLabels::default(),
             convert_triggers: String::new(),
+            date_formats: dates::default_date_formats(),
+            time_formats: dates::default_time_formats(),
             keymap: keymap::Tables::new(),
         }
     }
@@ -122,6 +133,8 @@ impl Default for Config {
             kana_rule: file.kana_rule,
             candidate_labels: file.candidate_labels,
             convert_triggers: file.convert_triggers,
+            date_formats: file.date_formats,
+            time_formats: file.time_formats,
             keymap: Keymap::default(),
         }
     }
@@ -152,6 +165,8 @@ impl Config {
             kana_rule: file.kana_rule,
             candidate_labels: file.candidate_labels,
             convert_triggers: file.convert_triggers,
+            date_formats: file.date_formats,
+            time_formats: file.time_formats,
             keymap,
         })
     }
@@ -270,6 +285,33 @@ mod tests {
         }
         let five = config_dir_with("five", &[("config.toml", "candidate_labels = \"asdfg\"\n")]);
         assert_eq!(Config::load(&five).unwrap().candidate_labels.page_size(), 5);
+    }
+
+    #[test]
+    fn date_and_time_formats_default_to_iso_slashes_and_japanese() {
+        let written = "date_formats = [\"%Y-%m-%d\", \"%Y/%m/%d\", \"%Y年%-m月%-d日(%a)\"]\n\
+                       time_formats = [\"%H:%M\", \"%-H時%-M分\"]\n";
+        let config = Config::parse(written, "config.toml".into()).unwrap();
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn a_format_that_cannot_render_a_local_date_and_time_is_an_error() {
+        for (key, pattern) in [
+            ("date_formats", "%Y-%m-%d %z"),
+            ("date_formats", "%K"),
+            ("date_formats", "%Y%"),
+            ("time_formats", "%H:%M %Z"),
+            ("time_formats", "%s"),
+        ] {
+            let text = format!("{key} = [\"%Y\", {pattern:?}]\n");
+            match Config::parse(&text, "config.toml".into()) {
+                Err(e @ ConfigError::Toml { .. }) => {
+                    assert!(e.to_string().contains(pattern), "{e}")
+                }
+                other => panic!("{pattern}: expected a TOML error, got {other:?}"),
+            }
+        }
     }
 
     fn keymap_error(name: &str, config: &str) -> KeymapError {

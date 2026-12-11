@@ -5,8 +5,11 @@ mod tests;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use jiff::civil::DateTime;
+
 use crate::config::{Config, ConfigError, Paths};
 use crate::convert::{Context, Converter, History};
+use crate::dates;
 use crate::dict::SystemDict;
 use crate::kana::KanaTable;
 use crate::key::KeyEvent;
@@ -25,11 +28,13 @@ pub enum InputMode {
     ZenkakuAscii,
 }
 
-/// State shared by every session in the process: tables, the dictionary, and the learning history.
+/// State shared by every session in the process.
 pub struct Engine {
     pub config: Config,
     pub kana: KanaTable,
     pub converter: Converter,
+    /// The local date and time that the abbrev `today`, `yesterday`, `tomorrow` and `now` list.
+    pub now: fn() -> DateTime,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +72,7 @@ impl Engine {
             config,
             kana,
             converter: Converter::new(dict, history, Some(history_path)),
+            now: dates::local_now,
         })
     }
 }

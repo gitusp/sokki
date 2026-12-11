@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 fst = "0.4"
+jiff = "1"
 memmap2 = "0.9"
 regex = "1"
 serde = { version = "1", features = ["derive"] }

@@ -1,4 +1,5 @@
 use crate::convert::{Candidate, Committed, Context, Request, Segment};
+use crate::dates;
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
 use crate::keymap::{self, Action, CandidateLabels};
@@ -54,7 +55,7 @@ pub(super) struct Converting {
 #[derive(Clone, Copy, Debug)]
 enum Source {
     Kana { okuri: Option<usize> },
-    Abbrev,
+    Abbrev { leading_dates: usize },
 }
 
 #[derive(Debug)]
@@ -294,9 +295,7 @@ impl<'a> Step<'a> {
 
     fn abbrev(&mut self, mut text: String, ev: KeyEvent) -> State {
         match self.action(keymap::Context::Abbrev, ev) {
-            Some(Action::Convert) => {
-                return self.start_conversion(text, Source::Abbrev, String::new(), None);
-            }
+            Some(Action::Convert) => return self.start_abbrev_conversion(text),
             Some(Action::Commit) => self.commit_direct(&text),
             Some(Action::CommitZenkaku) => {
                 let full: String = text.chars().map(chars::to_zenkaku_ascii).collect();
@@ -405,8 +404,7 @@ impl<'a> Step<'a> {
             Okuri::None => match c.kana[fed_from..].chars().next_back() {
                 Some(t) if triggers.contains(t) && c.kana.len() > t.len_utf8() => {
                     c.kana.pop();
-                    let source = Source::Kana { okuri: None };
-                    self.start_conversion(c.kana, source, c.romaji, Some(t))
+                    self.start_conversion(c.kana, None, c.romaji, Some(t))
                 }
                 _ => State::Composing(c),
             },
@@ -428,41 +426,61 @@ impl<'a> Step<'a> {
             }
             Okuri::None | Okuri::Pending => None,
         };
-        let source = Source::Kana { okuri: okuri_at };
-        self.start_conversion(reading, source, romaji, None)
+        self.start_conversion(reading, okuri_at, romaji, None)
     }
 
     fn start_conversion(
         &mut self,
         reading: String,
-        source: Source,
+        okuri: Option<usize>,
         trailing_romaji: String,
         trigger: Option<char>,
     ) -> State {
         if reading.is_empty() {
             return State::default();
         }
-        let converter = &self.engine.converter;
-        let left = self.context.left();
-        let segments = match source {
-            Source::Kana { okuri } => converter.convert(&Request {
-                reading: &reading,
-                from: 0,
-                first_end: None,
-                okuri,
-                left,
-            }),
-            Source::Abbrev => vec![converter.convert_abbrev(&reading, left)],
-        };
-        State::Converting(Converting {
+        let segments = self.engine.converter.convert(&Request {
+            reading: &reading,
+            from: 0,
+            first_end: None,
+            okuri,
+            left: self.context.left(),
+        });
+        State::Converting(Converting::new(
             reading,
-            source,
-            segments: segments.into_iter().map(SegmentState::new).collect(),
-            focus: 0,
-            window: false,
+            Source::Kana { okuri },
+            segments,
             trailing_romaji,
             trigger,
-        })
+        ))
+    }
+
+    fn start_abbrev_conversion(&mut self, text: String) -> State {
+        if text.is_empty() {
+            return State::default();
+        }
+        let Engine {
+            config,
+            converter,
+            now,
+            ..
+        } = self.engine;
+        let dates = dates::candidates(&config.date_formats, &config.time_formats, &text, now());
+        let mut segment = converter.convert_abbrev(&text, self.context.left());
+        segment.candidates.retain(|c| !dates.contains(&c.surface));
+        let rid = segment.hiragana.rid;
+        let source = Source::Abbrev {
+            leading_dates: dates.len(),
+        };
+        let dated = dates.into_iter().map(|surface| Candidate { surface, rid });
+        segment.candidates.splice(0..0, dated);
+        State::Converting(Converting::new(
+            text,
+            source,
+            vec![segment],
+            String::new(),
+            None,
+        ))
     }
 
     fn resize(&mut self, v: &mut Converting, delta: isize) {
@@ -552,9 +570,13 @@ impl<'a> Step<'a> {
                     .collect();
                 converter.commit(self.context, &chosen);
             }
-            Source::Abbrev => {
-                let chosen = v.segments[0].candidate();
-                converter.commit_abbrev(self.context, &v.reading, chosen);
+            Source::Abbrev { leading_dates } => {
+                let segment = &v.segments[0];
+                if segment.selected < leading_dates {
+                    converter.commit_direct(self.context, &segment.candidate().surface);
+                } else {
+                    converter.commit_abbrev(self.context, &v.reading, segment.candidate());
+                }
             }
         }
         for s in &v.segments {
@@ -678,6 +700,24 @@ impl SegmentState {
 }
 
 impl Converting {
+    fn new(
+        reading: String,
+        source: Source,
+        segments: Vec<Segment>,
+        trailing_romaji: String,
+        trigger: Option<char>,
+    ) -> Self {
+        Converting {
+            reading,
+            source,
+            segments: segments.into_iter().map(SegmentState::new).collect(),
+            focus: 0,
+            window: false,
+            trailing_romaji,
+            trigger,
+        }
+    }
+
     fn segment_reading(&self, segment: &Segment) -> &str {
         char_slice(&self.reading, segment.start, segment.end)
     }
@@ -750,7 +790,7 @@ impl Converting {
 
     fn into_composing(self) -> State {
         let (kana, okuri) = match self.source {
-            Source::Abbrev => return State::Abbrev(self.reading),
+            Source::Abbrev { .. } => return State::Abbrev(self.reading),
             Source::Kana { okuri: Some(at) } => {
                 let stem = char_slice(&self.reading, 0, at).len();
                 (
