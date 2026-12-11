@@ -24,7 +24,6 @@ use rank::{Filling, K_WORD, Tier};
 
 const UNKNOWN_COST: i32 = 10_000;
 const MAX_CANDIDATES: usize = 50;
-/// What a registered word costs in the lattice when no 名詞,一般 entry has its reading.
 const REGISTERED_COST: i32 = 7200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,9 +221,13 @@ impl Converter {
         let registered: Vec<String> = parts
             .iter()
             .filter(|p| marked_whole && p.start == 0 && p.end == len)
-            .filter(|p| p.runs_on == okuri.is_some())
+            .filter(|p| p.okuri_ari == okuri.is_some())
             .map(|p| p.surface.clone())
             .collect();
+        let registered_tier = match okuri {
+            None => Tier::Word,
+            Some(_) => Tier::Fallback,
+        };
         let unit = |any_inside: bool| {
             let mut fillings = lattice.fillings(0, len, any_inside);
             let rid = self.dict.unknown_id();
@@ -244,7 +247,7 @@ impl Converter {
                 };
                 lookup.apply(&mut fillings, self.dict.unknown_id());
             }
-            rank::order_unit(&mut fillings, &listed, &registered, okuri.is_some());
+            rank::order_unit(&mut fillings, &listed, &registered, registered_tier);
             fillings
         };
         let path_ends = |path: &[usize]| -> Vec<usize> {
@@ -333,9 +336,6 @@ impl Converter {
             .collect()
     }
 
-    /// The words the user registered for each part of `reading` from `from` on, by start.
-    /// With okurigana from char `okuri` on, an okuri-ari word for a stem that ends there runs
-    /// from the stem to the reading end, with the okurigana.
     fn registered_parts(
         &self,
         reading: &str,
@@ -357,7 +357,7 @@ impl Converter {
                             start: x,
                             end: y,
                             surface,
-                            runs_on: false,
+                            okuri_ari: false,
                         }),
                 );
             }
@@ -373,17 +373,12 @@ impl Converter {
                 start: x,
                 end: len,
                 surface: word + tail,
-                runs_on: true,
+                okuri_ari: true,
             }));
         }
         parts
     }
 
-    /// A registered word is a 名詞,一般 node, the POS characters no entry covers get too. It
-    /// costs 1 less than the cheapest 名詞,一般 entry for its reading, so it wins wherever that
-    /// entry would, and `REGISTERED_COST` when the reading has none. A word of another POS for
-    /// the reading, as 今日 for きょう, keeps its place in a sentence. An okuri-ari word runs on
-    /// past the reading end, as a word inflected there does.
     fn lattice<'a>(
         &'a self,
         req: &Request<'a>,
@@ -409,23 +404,23 @@ impl Converter {
             let first = nodes.len();
             let mine = registered.iter().filter(|p| p.start == x);
             let has_mine = mine.clone().next().is_some();
-            let mut cheapest: HashMap<usize, i32> = HashMap::new();
+            let mut cheapest_noun: HashMap<usize, i32> = HashMap::new();
             self.dict.for_each_prefix(&reading[at[x]..], |bytes, e| {
                 let Some(y) = char_at(at[x] + bytes) else {
                     return;
                 };
                 if has_mine && e.lid == noun && e.rid == noun {
-                    let cost = cheapest.entry(y).or_insert(e.cost.into());
+                    let cost = cheapest_noun.entry(y).or_insert(e.cost.into());
                     *cost = (*cost).min(e.cost.into());
                 }
                 if !crosses_cut(x, y) && keeps_okuri(x, y, e.surface, e.lid) {
                     nodes.push(word(x, y, e.lid, e.rid, e.cost.into(), e.surface));
                 }
             });
-            let cost = |y: usize| cheapest.get(&y).map_or(REGISTERED_COST, |c| c - 1);
-            for p in mine.clone().filter(|p| !p.runs_on) {
+            let undercut_noun = |y: usize| cheapest_noun.get(&y).map_or(REGISTERED_COST, |c| c - 1);
+            for p in mine.clone().filter(|p| !p.okuri_ari) {
                 if !crosses_cut(x, p.end) && keeps_okuri(x, p.end, &p.surface, noun) {
-                    nodes.push(word(x, p.end, noun, noun, cost(p.end), &p.surface));
+                    nodes.push(word(x, p.end, noun, noun, undercut_noun(p.end), &p.surface));
                 }
             }
             if let Some(k) = okuri.filter(|_| !crosses_cut(x, len)) {
@@ -458,9 +453,9 @@ impl Converter {
                             put(surface, e.lid, e.rid, e.cost.into());
                         }
                     });
-                    for p in mine.filter(|p| p.runs_on) {
+                    for p in mine.filter(|p| p.okuri_ari) {
                         if keeps_okuri(x, len, &p.surface, noun) {
-                            put(&p.surface, noun, noun, cost(len));
+                            put(&p.surface, noun, noun, undercut_noun(len));
                         }
                     }
                 }
@@ -757,13 +752,11 @@ fn okuri_key(stem: &str, kana: char) -> String {
     key
 }
 
-/// A word the user registered, over chars `start..end` of the reading being converted.
 struct Registered {
     start: usize,
     end: usize,
     surface: String,
-    /// An okuri-ari word with the okurigana, which runs on past the reading end.
-    runs_on: bool,
+    okuri_ari: bool,
 }
 
 fn word(start: usize, end: usize, lid: PosId, rid: PosId, cost: i32, surface: &str) -> Node<'_> {

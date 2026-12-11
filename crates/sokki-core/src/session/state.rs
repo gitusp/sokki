@@ -16,17 +16,12 @@ pub(super) enum State {
     /// SKK's abbrev `▽`: the text as typed.
     Abbrev(String),
     Converting(Converting),
-    /// Registering a word for the focused bunsetsu of a `▼`.
     Registering(Box<Registering>),
 }
 
-/// SKK's word registration. The user types the word with an input of its own, which keeps its
-/// own mode and left context and may register a word in turn.
 #[derive(Debug)]
 pub(super) struct Registering {
-    /// The `▼` to go back to, as it was. Its focused bunsetsu is what gets the word.
     outer: Converting,
-    /// What the input inside has committed so far.
     word: String,
     inner: State,
     mode: InputMode,
@@ -141,7 +136,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Commits whatever is being composed. A registration is dropped, and its `▼` commits.
     pub(super) fn flush(&mut self, state: State) {
         match state {
             State::Idle { mut romaji } => self.flush_romaji(&mut romaji),
@@ -155,8 +149,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Switches the mode of the innermost registration, or with none the mode of the session.
-    /// What is being composed there commits first, into the word while registering.
     pub(super) fn set_mode(&mut self, state: State, mode: InputMode) -> State {
         match state {
             State::Registering(mut r) => {
@@ -402,7 +394,6 @@ impl<'a> Step<'a> {
         State::Converting(v)
     }
 
-    /// Moves to the next bunsetsu with the window closed, or after the last commits them all.
     fn next_or_commit(&mut self, mut v: Converting) -> State {
         if v.focus + 1 < v.segments.len() {
             v.move_focus(1);
@@ -414,7 +405,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// A bunsetsu of okurigana alone has no stem to register a word for, and stays as it is.
     fn start_registering(&mut self, v: Converting) -> State {
         if !v.has_stem(&v.segments[v.focus].segment) {
             return State::Converting(v);
@@ -428,9 +418,6 @@ impl<'a> Step<'a> {
         }))
     }
 
-    /// The key goes to the input inside first, and what it commits joins the word. A key it
-    /// passes on registers, cancels, or deletes back, or is typed into the word as the
-    /// application would insert it. Nothing reaches the application.
     fn registering(&mut self, mut r: Box<Registering>, ev: KeyEvent) -> State {
         let inner = std::mem::take(&mut r.inner);
         let mut step = Step::new(self.engine, &mut r.mode, &mut r.context);
@@ -455,8 +442,6 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Registers the word and selects it in the focused bunsetsu, then goes on as a candidate
-    /// label does. With no word it cancels.
     fn register(&mut self, r: Registering) -> State {
         let Registering {
             mut outer, word, ..
@@ -822,7 +807,6 @@ impl Converting {
         char_slice(&self.reading, segment.start, segment.end)
     }
 
-    /// Where the okurigana starts in `segment`'s reading, when it holds the stem and okurigana.
     fn okuri_in(&self, segment: &Segment) -> Option<usize> {
         let Source::Kana { okuri } = self.source else {
             return None;
@@ -891,7 +875,6 @@ impl Converting {
         self.select(chosen);
     }
 
-    /// Selects `chosen` in the focused bunsetsu, after its candidates when it is not one.
     fn select(&mut self, chosen: Candidate) {
         let seg = &mut self.segments[self.focus];
         let candidates = &mut seg.segment.candidates;
@@ -934,13 +917,11 @@ impl Converting {
         })
     }
 
-    /// `▼` and the bunsetsu, with `focused` in place of the focused one, then the trigger and
-    /// the romaji typed after. The cursor is `cursor` chars into `focused`.
     fn preedit(
         &self,
         form: Form,
         focused: Vec<PreeditSpan>,
-        cursor: usize,
+        cursor_in_focused: usize,
     ) -> (Vec<PreeditSpan>, usize) {
         let input = |text: String| PreeditSpan {
             text,
@@ -961,10 +942,9 @@ impl Converting {
         if !self.trailing_romaji.is_empty() {
             spans.push(input(self.trailing_romaji.clone()));
         }
-        (spans, before + cursor)
+        (spans, before + cursor_in_focused)
     }
 
-    /// The focused bunsetsu's reading as `▽` shows it, with `*` before any okurigana.
     fn focused_reading(&self, form: Form) -> String {
         let segment = &self.segments[self.focus].segment;
         let reading = self.segment_reading(segment);
@@ -1066,7 +1046,6 @@ impl State {
         }
     }
 
-    /// The mode keys go in: the innermost registration's, or `outer` with none.
     pub(super) fn mode(&self, outer: InputMode) -> InputMode {
         match self {
             State::Registering(r) => r.inner.mode(r.mode),

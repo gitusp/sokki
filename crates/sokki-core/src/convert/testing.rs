@@ -33,7 +33,6 @@ pub(crate) fn mini_converter() -> Converter {
     Converter::new(mini_dict(), History::default(), UserDict::default(), None)
 }
 
-/// `history` and a `user-dict` beside it.
 pub(crate) fn files(history: &Path) -> Files {
     Files {
         history: history.to_path_buf(),

@@ -16,8 +16,8 @@ const REGISTERED: i32 = -SKK_ONLY;
 /// context, or the learning say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tier {
-    /// A word the user registered for the reading, newest first, then a word SKK-JISYO.L lists
-    /// for it, as SKK would show it.
+    /// A word the user registered for a reading without okurigana, newest first, then a word
+    /// SKK-JISYO.L lists for it, as SKK would show it.
     Word,
     /// A word SKK-JISYO.L lists that inflects with a kana ending, as 売り. A word without
     /// okurigana comes first.
@@ -112,7 +112,7 @@ pub(crate) fn order_unit(
     fillings: &mut Vec<Filling>,
     listed: &[&str],
     registered: &[String],
-    okuri: bool,
+    registered_tier: Tier,
 ) {
     let hiragana = fillings
         .iter()
@@ -134,9 +134,7 @@ pub(crate) fn order_unit(
         f.unit_cost = f.cost;
         f.tier = Tier::Fallback;
         if let Some(newer) = registered.iter().position(|w| *w == f.surface) {
-            // With okurigana SKK-JISYO.L lists nothing, so a word the user learned there is a
-            // fallback too, and stays ahead of a registered word.
-            f.tier = if okuri { Tier::Fallback } else { Tier::Word };
+            f.tier = registered_tier;
             f.cost = REGISTERED + newer as i32;
         } else if f.kana.is_some() && (f.learned.is_some() || f.discount > 0) {
             // Kana the user committed is what was typed, and it is always there.

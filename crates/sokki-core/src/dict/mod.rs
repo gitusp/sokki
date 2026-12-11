@@ -429,7 +429,6 @@ impl SystemDict {
     }
 }
 
-/// Writes atomically: a temporary file in the same directory, then a rename.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;

@@ -160,8 +160,6 @@ fn read(candidate: &str) -> Option<String> {
     }
 }
 
-/// The strings in `args` joined, as Emacs Lisp reads them: a backslash and up to three octal
-/// digits is that byte, and a backslash before any other character is that character.
 fn concat(args: &str) -> Option<String> {
     fn push(bytes: &mut Vec<u8>, c: char) {
         bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
