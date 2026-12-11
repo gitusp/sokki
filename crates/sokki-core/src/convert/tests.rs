@@ -429,17 +429,6 @@ fn katakana_typed_directly_keeps_its_own_surface() {
 }
 
 #[test]
-fn the_left_word_can_change_the_best_candidate() {
-    let conv = mini_converter();
-    let picture = conv.convert(&request("えを", START));
-    assert_eq!(top(&conv, START, "うり", None), "瓜");
-    assert_eq!(
-        top(&conv, find(&picture[0], "絵を").as_left(), "うり", None),
-        "売り"
-    );
-}
-
-#[test]
 fn a_word_over_the_whole_bunsetsu_comes_before_a_shorter_word_and_a_particle() {
     let conv = mini_converter();
     let kono = &conv.convert(&request("この", START))[0].hiragana;
@@ -450,4 +439,88 @@ fn a_word_over_the_whole_bunsetsu_comes_before_a_shorter_word_and_a_particle() {
         "名に is a cheaper path after この"
     );
     assert_eq!(top(&conv, START, "この", None), "此の");
+}
+
+fn listed(conv: &Converter, left: Left, reading: &str, okuri: Option<usize>) -> Vec<String> {
+    let segments = conv.convert(&Request {
+        okuri,
+        ..request(reading, left)
+    });
+    assert_eq!(segments.len(), 1, "{reading} is one bunsetsu");
+    surfaces(&segments[0])
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+fn position(list: &[String], surface: &str) -> usize {
+    list.iter()
+        .position(|s| s == surface)
+        .unwrap_or_else(|| panic!("{surface} is a candidate in {list:?}"))
+}
+
+#[test]
+fn a_reading_marked_off_whole_puts_the_words_skk_jisyo_lists_first() {
+    let conv = mini_converter();
+    let cases: [(&str, &[&str]); 6] = [
+        ("ます", &["鱒"]),
+        ("きょうは", &["教派"]),
+        ("うすい", &["雨水", "臼井", "碓氷"]),
+        ("なに", &["何"]),
+        ("こと", &["事"]),
+        ("この", &["此の"]),
+    ];
+    for (reading, head) in cases {
+        let list = listed(&conv, START, reading, None);
+        assert_eq!(&list[..head.len()], head, "{reading}");
+    }
+}
+
+#[test]
+fn what_skk_jisyo_does_not_list_comes_after_every_word_it_lists() {
+    let conv = mini_converter();
+    let list = listed(&conv, START, "ます", None);
+    let words = conv.dict().skk_words("ます");
+    let fallback = position(&list, "増す");
+    for word in list.iter().filter(|s| words.contains(&s.as_str())) {
+        assert!(
+            position(&list, word) < fallback,
+            "{word} before 増す in {list:?}"
+        );
+    }
+    assert_eq!(
+        listed(&conv, START, "きょうは", None)[1],
+        "今日は",
+        "a word and a particle are a fallback too"
+    );
+}
+
+#[test]
+fn a_reading_skk_jisyo_does_not_list_goes_by_cost() {
+    let conv = mini_converter();
+    assert_eq!(top(&conv, START, "あつい", None), "暑い");
+    assert_eq!(top(&conv, START, "かめら", None), "カメラ");
+}
+
+#[test]
+fn okurigana_converts_the_inflecting_word() {
+    let conv = mini_converter();
+    let cases = [
+        ("ます", 1, "増す"),
+        ("できる", 2, "出来る"),
+        ("おもか", 2, "重か"),
+        ("おもっ", 2, "思っ"),
+    ];
+    for (reading, okuri, word) in cases {
+        assert_eq!(top(&conv, START, reading, Some(okuri)), word, "{reading}");
+    }
+}
+
+#[test]
+fn the_left_bunsetsu_reorders_a_tier_but_never_crosses_one() {
+    let conv = mini_converter();
+    let picture = conv.convert(&request("えを", START));
+    let after_picture = find(&picture[0], "絵を").as_left();
+    assert_eq!(top(&conv, after_picture, "うり", None), "瓜");
+    assert_eq!(top(&conv, after_picture, "うり", Some(1)), "売り");
 }
