@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::dates::{self, DateFormat};
 use crate::keymap::{self, CandidateLabels, Keymap, KeymapError};
 
 /// XDG base directories for sokki. Each variable is honored only when it holds an absolute
@@ -90,6 +91,12 @@ pub struct Config {
     /// the reading with some reading before it, as `、` or `。`. The character follows the
     /// conversion and is not part of the reading. Empty by default, which turns this off.
     pub convert_triggers: String,
+    /// Patterns for the date that the abbrev `today`, `yesterday` and `tomorrow` list first.
+    /// `%Y-%m-%d`, `%Y/%m/%d` and `%Y年%-m月%-d日(%a)` by default. Empty turns them off.
+    pub date_formats: Vec<DateFormat>,
+    /// Patterns for the time that the abbrev `now` lists first. `%H:%M` and `%-H時%-M分` by
+    /// default. Empty turns it off.
+    pub time_formats: Vec<DateFormat>,
     /// The bindings in `keymap.toml` with the file's `[keymap.<context>]` tables over them.
     pub keymap: Keymap,
 }
@@ -101,6 +108,8 @@ struct ConfigFile {
     kana_rule: String,
     candidate_labels: CandidateLabels,
     convert_triggers: String,
+    date_formats: Vec<DateFormat>,
+    time_formats: Vec<DateFormat>,
     keymap: keymap::Tables,
 }
 
@@ -110,6 +119,8 @@ impl Default for ConfigFile {
             kana_rule: "kana-rule.conf".into(),
             candidate_labels: CandidateLabels::default(),
             convert_triggers: String::new(),
+            date_formats: dates::default_date_formats(),
+            time_formats: dates::default_time_formats(),
             keymap: keymap::Tables::new(),
         }
     }
@@ -122,6 +133,8 @@ impl Default for Config {
             kana_rule: file.kana_rule,
             candidate_labels: file.candidate_labels,
             convert_triggers: file.convert_triggers,
+            date_formats: file.date_formats,
+            time_formats: file.time_formats,
             keymap: Keymap::default(),
         }
     }
@@ -152,6 +165,8 @@ impl Config {
             kana_rule: file.kana_rule,
             candidate_labels: file.candidate_labels,
             convert_triggers: file.convert_triggers,
+            date_formats: file.date_formats,
+            time_formats: file.time_formats,
             keymap,
         })
     }
