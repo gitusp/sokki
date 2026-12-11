@@ -192,28 +192,6 @@ impl Automaton for MaxChars {
     }
 }
 
-/// Calls `f(end, range)` for every key of `fst` that is a prefix of `text`, where `end` is the
-/// key's byte length and `range` is the run its value `first << 16 | count` packs.
-fn for_each_key_prefix(
-    fst: &fst::raw::Fst<SectionBytes>,
-    text: &str,
-    mut f: impl FnMut(usize, Range<usize>),
-) {
-    let mut node = fst.root();
-    let mut out = fst::raw::Output::zero();
-    for (i, &byte) in text.as_bytes().iter().enumerate() {
-        let Some(t) = node.find_input(byte) else {
-            return;
-        };
-        let t = node.transition(t);
-        out = out.cat(t.out);
-        node = fst.node(t.addr);
-        if node.is_final() {
-            f(i + 1, run(out.cat(node.final_output()).value()));
-        }
-    }
-}
-
 fn name_ranges(b: &[u8], names: Range<usize>) -> Result<Vec<Range<usize>>, DictError> {
     let mut ranges = Vec::new();
     let mut start = names.start;
@@ -327,9 +305,21 @@ impl SystemDict {
     /// Calls `f(end, entry)` for every entry whose reading is a prefix of `text`, where `end`
     /// is the byte length of that reading.
     pub fn for_each_prefix<'a>(&'a self, text: &str, mut f: impl FnMut(usize, Entry<'a>)) {
-        for_each_key_prefix(&self.index, text, |end, run| {
-            run.filter_map(|k| self.entry(k)).for_each(|e| f(end, e));
-        });
+        let mut node = self.index.root();
+        let mut out = fst::raw::Output::zero();
+        for (i, &byte) in text.as_bytes().iter().enumerate() {
+            let Some(t) = node.find_input(byte) else {
+                return;
+            };
+            let t = node.transition(t);
+            out = out.cat(t.out);
+            node = self.index.node(t.addr);
+            if node.is_final() {
+                run(out.cat(node.final_output()).value())
+                    .filter_map(|k| self.entry(k))
+                    .for_each(|e| f(i + 1, e));
+            }
+        }
     }
 
     /// Calls `f(rest, entry)` for every entry whose reading is `prefix` followed by a
