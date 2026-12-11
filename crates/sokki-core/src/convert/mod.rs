@@ -344,14 +344,13 @@ impl Converter {
                         }),
                 );
             }
-            let Some(k) = okuri.filter(|&k| x < k && k < len) else {
+            let Some((key, tail)) = okuri
+                .filter(|&k| x < k)
+                .and_then(|k| split_okuri(sub(x, len), k - x))
+            else {
                 continue;
             };
-            let Some(kana) = sub(k, k + 1).chars().next() else {
-                continue;
-            };
-            let tail = sub(k, len);
-            let words = user_dict.okuri_words(&okuri_key(sub(x, k), kana));
+            let words = user_dict.okuri_words(&key);
             parts.extend(words.into_iter().map(|word| Registered {
                 start: x,
                 end: len,
@@ -437,9 +436,7 @@ impl Converter {
                         }
                     });
                     for p in mine.filter(|p| p.okuri_ari) {
-                        if keeps_okuri(x, len, &p.surface, noun) {
-                            put(&p.surface, noun, noun, undercut_noun(len));
-                        }
+                        put(&p.surface, noun, noun, undercut_noun(len));
                     }
                 }
                 nodes.append(&mut open);
@@ -755,18 +752,13 @@ impl Converter {
     }
 }
 
-/// SKK's okuri-ari key: the stem and the consonant of the okurigana's first kana.
-fn okuri_key(stem: &str, kana: char) -> String {
-    let mut key = stem.to_string();
-    key.push(grammar::consonant(kana));
-    key
-}
-
+/// SKK's okuri-ari key of `reading`, the stem and the consonant of the okurigana's first kana,
+/// and the okurigana, which starts at char `okuri`. None with no stem or no okurigana.
 fn split_okuri(reading: &str, okuri: usize) -> Option<(String, &str)> {
     let stem = &reading[..reading.char_indices().nth(okuri)?.0];
     let okurigana = &reading[stem.len()..];
-    let kana = okurigana.chars().next()?;
-    (!stem.is_empty()).then(|| (okuri_key(stem, kana), okurigana))
+    let consonant = grammar::consonant(okurigana.chars().next()?);
+    (!stem.is_empty()).then(|| (format!("{stem}{consonant}"), okurigana))
 }
 
 enum Registration<'a> {
