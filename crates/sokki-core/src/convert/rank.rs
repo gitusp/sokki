@@ -132,7 +132,6 @@ pub(crate) fn order_unit(
         let as_typed = f.kana == Some(Kana::Hiragana)
             || (f.kana == Some(Kana::Katakana) && hiragana <= f.cost + KATA_MARGIN);
         f.unit_cost = f.cost;
-        f.tier = Tier::Fallback;
         if let Some(newer) = registered.iter().position(|w| *w == f.surface) {
             f.tier = registered_tier;
             f.cost = REGISTERED + newer as i32;
