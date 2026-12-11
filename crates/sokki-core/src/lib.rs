@@ -10,7 +10,7 @@ pub mod view;
 
 pub use config::{Config, Paths};
 pub use convert::{Candidate, Committed, Context, Converter, History, Left, Request, Segment};
-pub use dict::{PosId, SystemDict};
+pub use dict::{PosId, SystemDict, UserDict};
 pub use kana::KanaTable;
 pub use key::{Key, KeyEvent, Modifiers};
 pub use session::{Engine, InputMode, Response, Session};

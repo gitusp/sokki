@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::dict::write_atomic;
 
 const CAP: usize = 20_000;
 const EVICT_DOWN_TO_PERCENT: usize = 90;
@@ -311,21 +312,6 @@ fn parse_ends(reading: &str, text: &str) -> Option<Vec<usize>> {
 fn join(fields: &[&str]) -> String {
     let escaped: Vec<String> = fields.iter().map(|f| escape(f)).collect();
     escaped.join("\t")
-}
-
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", std::process::id()));
-    let tmp = dir.join(name);
-    let mut file = std::fs::File::create(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
 }
 
 fn escape(s: &str) -> String {

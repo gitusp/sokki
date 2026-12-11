@@ -1,9 +1,12 @@
 mod build;
 #[cfg(test)]
 mod tests;
+mod user;
 
 pub use build::build;
+pub use user::UserDict;
 
+use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -424,4 +427,20 @@ impl SystemDict {
     pub fn unknown_id(&self) -> PosId {
         self.unknown_id
     }
+}
+
+/// Writes atomically: a temporary file in the same directory, then a rename.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let tmp = dir.join(name);
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
