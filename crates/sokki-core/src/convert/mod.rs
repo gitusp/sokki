@@ -752,8 +752,6 @@ impl Converter {
     }
 }
 
-/// SKK's okuri-ari key of `reading`, the stem and the consonant of the okurigana's first kana,
-/// and the okurigana, which starts at char `okuri`. None with no stem or no okurigana.
 fn split_okuri(reading: &str, okuri: usize) -> Option<(String, &str)> {
     let stem = &reading[..reading.char_indices().nth(okuri)?.0];
     let okurigana = &reading[stem.len()..];
