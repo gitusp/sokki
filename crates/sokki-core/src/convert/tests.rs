@@ -970,3 +970,42 @@ fn a_registered_word_never_crosses_the_bunsetsu_the_user_sized() {
     assert_eq!(sized[0].end, 2);
     assert!(sized.iter().all(|s| !surfaces(s).contains(&"sokki")));
 }
+
+#[test]
+fn a_word_registered_with_okurigana_comes_first_with_any_kana_of_its_consonant() {
+    let conv = mini_converter();
+    conv.register_okuri("ほげる", 2, "歩解");
+    assert_eq!(listed(&conv, START, "ほげる", Some(2))[0], "歩解る");
+    assert_eq!(listed(&conv, START, "ほげれ", Some(2))[0], "歩解れ");
+    let other_consonant = listed(&conv, START, "ほげった", Some(2));
+    assert!(!other_consonant.iter().any(|s| s.starts_with("歩解")));
+    let without_okurigana = conv.convert(&request("ほげる", START));
+    assert!(
+        without_okurigana
+            .iter()
+            .all(|s| !surfaces(s).contains(&"歩解る"))
+    );
+}
+
+#[test]
+fn a_word_registered_with_okurigana_comes_first_until_another_is_learned() {
+    let conv = mini_converter();
+    assert_eq!(listed(&conv, START, "かく", Some(1))[0], "書く");
+    conv.register_okuri("かく", 1, "画");
+    assert_eq!(
+        &listed(&conv, START, "かく", Some(1))[..2],
+        ["画く", "書く"]
+    );
+    choose(&conv, &mut Context::default(), "かく", Some(1), "書く");
+    assert_eq!(
+        &listed(&conv, START, "かく", Some(1))[..2],
+        ["書く", "画く"]
+    );
+}
+
+#[test]
+fn a_word_registered_with_okurigana_ends_a_sentence_typed_with_okurigana() {
+    let conv = mini_converter();
+    conv.register_okuri("ほげる", 2, "歩解");
+    assert_eq!(top(&conv, START, "きょうはほげる", Some(6)), "今日は歩解る");
+}
