@@ -1,4 +1,4 @@
-use crate::convert::{Candidate, Committed, Context, Request, Segment};
+use crate::convert::{Candidate, Committed, Context, Request, Segment, Taught};
 use crate::dates;
 use crate::kana::{Fed, Rule, chars};
 use crate::key::{Key, KeyEvent};
@@ -16,6 +16,8 @@ pub(super) enum State {
     /// SKK's abbrev `▽`: the text as typed.
     Abbrev(String),
     Converting(Converting),
+    /// SKK's "Really purge?": the `▼` asking whether to forget its focused candidate.
+    Purging(Converting),
     Registering(Box<Registering>),
 }
 
@@ -133,6 +135,7 @@ impl<'a> Step<'a> {
             (State::Composing(c), _) => self.composing(c, ev),
             (State::Abbrev(text), _) => self.abbrev(text, ev),
             (State::Converting(v), _) => self.converting(v, ev),
+            (State::Purging(v), _) => self.purging(v, ev),
         }
     }
 
@@ -141,7 +144,7 @@ impl<'a> Step<'a> {
             State::Idle { mut romaji } => self.flush_romaji(&mut romaji),
             State::Composing(c) => self.commit_composing(c, self.form()),
             State::Abbrev(text) => self.commit_direct(&text),
-            State::Converting(mut v) => {
+            State::Converting(mut v) | State::Purging(mut v) => {
                 self.commit_conversion(&v);
                 self.flush_romaji(&mut v.trailing_romaji);
             }
@@ -386,6 +389,7 @@ impl<'a> Step<'a> {
             Some(Action::Cancel) if v.window => v.window = false,
             Some(Action::Cancel | Action::BackToComposing) => return v.into_composing(),
             Some(Action::Register) => return self.start_registering(v),
+            Some(Action::Purge) => return self.start_purging(v),
             _ => {
                 self.commit_conversion(&v);
                 return self.idle(v.trailing_romaji, ev);
@@ -458,6 +462,34 @@ impl<'a> Step<'a> {
         };
         outer.select(chosen);
         self.next_or_commit(outer)
+    }
+
+    fn start_purging(&self, v: Converting) -> State {
+        if self.engine.converter.remembers(&v.taught()) {
+            State::Purging(v)
+        } else {
+            State::Converting(v)
+        }
+    }
+
+    fn purging(&mut self, v: Converting, ev: KeyEvent) -> State {
+        match self.action(keymap::Context::Purging, ev) {
+            Some(Action::Commit) => self.purge(v),
+            Some(Action::Cancel) => State::Converting(v),
+            _ => State::Purging(v),
+        }
+    }
+
+    fn purge(&mut self, mut v: Converting) -> State {
+        self.engine.converter.forget(&v.taught());
+        let Source::Kana { okuri } = v.source else {
+            return self.start_abbrev_conversion(v.reading);
+        };
+        let end = v.segments[v.focus].segment.end;
+        let mut fresh = self.reconvert(&v, end, okuri);
+        v.segments[v.focus] = SegmentState::new(fresh.swap_remove(0));
+        v.window = false;
+        State::Converting(v)
     }
 
     fn start_okuri(&mut self, mut c: Composing, base: char) -> State {
@@ -587,20 +619,26 @@ impl<'a> Step<'a> {
         else {
             return;
         };
+        let fresh = self.reconvert(v, end, okuri);
+        v.segments.truncate(v.focus);
+        v.segments.extend(fresh.into_iter().map(SegmentState::new));
+        v.window = false;
+    }
+
+    /// Converts the reading again from the focused bunsetsu's start, with its first bunsetsu
+    /// ending at `end`, after the bunsetsu before it as selected.
+    fn reconvert(&self, v: &Converting, end: usize, okuri: Option<usize>) -> Vec<Segment> {
         let left = match v.focus.checked_sub(1) {
             Some(prev) => v.segments[prev].candidate().as_left(),
             None => self.context.left(),
         };
-        let fresh = self.engine.converter.convert(&Request {
+        self.engine.converter.convert(&Request {
             reading: &v.reading,
-            from: start,
+            from: v.segments[v.focus].segment.start,
             first_end: Some(end),
             okuri,
             left,
-        });
-        v.segments.truncate(v.focus);
-        v.segments.extend(fresh.into_iter().map(SegmentState::new));
-        v.window = false;
+        })
     }
 
     fn feed_idle(&mut self, romaji: &mut String, c: char) {
@@ -816,6 +854,22 @@ impl Converting {
             .map(|at| at - segment.start)
     }
 
+    fn taught(&self) -> Taught<'_> {
+        let seg = &self.segments[self.focus];
+        let surface = &seg.candidate().surface;
+        match self.source {
+            Source::Kana { .. } => Taught::Kana {
+                reading: self.segment_reading(&seg.segment),
+                okuri: self.okuri_in(&seg.segment),
+                surface,
+            },
+            Source::Abbrev { .. } => Taught::Abbrev {
+                text: &self.reading,
+                surface,
+            },
+        }
+    }
+
     fn has_stem(&self, segment: &Segment) -> bool {
         !matches!(self.source, Source::Kana { okuri: Some(at) } if segment.start >= at)
     }
@@ -1021,6 +1075,13 @@ impl State {
                 };
                 let (spans, cursor) = v.preedit(form, vec![focused], width);
                 (spans, cursor, v.window.then(|| v.candidate_list(labels)))
+            }
+            State::Purging(v) => {
+                let surface = &v.segments[v.focus].candidate().surface;
+                let prompt = format!("[削除 {}: {surface} (y/n)]", v.focused_reading(form));
+                let width = prompt.chars().count();
+                let (spans, cursor) = v.preedit(form, vec![input(prompt)], width);
+                (spans, cursor, None)
             }
             State::Registering(r) => {
                 let inner = r.inner.view(r.mode, labels);
