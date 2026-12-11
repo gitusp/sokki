@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::dict::write_atomic;
+use crate::dict::{lock, write_atomic};
 
 const CAP: usize = 20_000;
 const EVICT_DOWN_TO_PERCENT: usize = 90;
@@ -22,6 +22,22 @@ pub struct History {
     cap: usize,
     legacy: Vec<Legacy>,
     from_v1: bool,
+    changes: Vec<Change>,
+}
+
+#[derive(Clone, Debug)]
+enum Change {
+    Learn {
+        lesson: Lesson,
+        prev: String,
+        stamp: u64,
+    },
+    Forget(Lesson),
+    Reseg {
+        reading: String,
+        ends: Option<Vec<usize>>,
+        stamp: u64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -84,6 +100,7 @@ impl History {
             cap,
             legacy: Vec::new(),
             from_v1: false,
+            changes: Vec::new(),
         }
     }
 
@@ -120,7 +137,11 @@ impl History {
                         word: fields[2].clone(),
                         okuri: None,
                     };
-                    history.learn(lesson, &fields[3], stamp);
+                    history.apply(Change::Learn {
+                        lesson,
+                        prev: fields[3].clone(),
+                        stamp,
+                    });
                 }
                 (Some("a"), 7, Some(stamp)) => {
                     let mut kana = fields[4].chars();
@@ -135,11 +156,19 @@ impl History {
                             head: fields[5].clone(),
                         }),
                     };
-                    history.learn(lesson, &fields[3], stamp);
+                    history.apply(Change::Learn {
+                        lesson,
+                        prev: fields[3].clone(),
+                        stamp,
+                    });
                 }
                 (Some("r"), 4, Some(stamp)) => {
                     if let Some(ends) = parse_ends(&fields[1], &fields[2]) {
-                        history.set_reseg(&fields[1], Some(ends), stamp);
+                        history.apply(Change::Reseg {
+                            reading: fields[1].clone(),
+                            ends: Some(ends),
+                            stamp,
+                        });
                     }
                 }
                 _ => {}
@@ -164,18 +193,35 @@ impl History {
         std::mem::take(&mut self.legacy)
     }
 
-    /// Writes atomically: a temporary file in the same directory, then a rename. A history read
-    /// from a format 1 file first copies that file to `history.tsv.v1.bak`, unless a backup
-    /// is already there.
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if self.from_v1 {
+    /// Writes `history.tsv` as it is on disk now, with what this history learned, forgot and
+    /// resegmented since it was read or last saved applied in order. What another process saved
+    /// stays, and this history holds it from then on. A lock on `history.tsv.lock` keeps other
+    /// saves out from the read to the write. The write is atomic: a temporary file in the same
+    /// directory, then a rename. A format 1 file is first copied to `history.tsv.v1.bak`,
+    /// unless a backup is already there.
+    pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
+        let _lock = lock(path)?;
+        let mut history = History::load(path)?;
+        if history.from_v1 {
             let mut name = path.file_name().unwrap_or_default().to_os_string();
             name.push(".v1.bak");
             let backup = path.with_file_name(name);
-            if !backup.exists() && path.exists() {
+            if !backup.exists() {
                 std::fs::copy(path, &backup)?;
             }
         }
+        history.cap = self.cap;
+        for change in &self.changes {
+            history.apply(change.clone());
+        }
+        history.write(path)?;
+        history.last_stamp = history.last_stamp.max(self.last_stamp);
+        history.legacy.clear();
+        *self = history;
+        Ok(())
+    }
+
+    fn write(&self, path: &Path) -> std::io::Result<()> {
         let mut lines: Vec<(u64, String)> = Vec::with_capacity(self.count);
         for (key, entries) in &self.nasi {
             for e in entries {
@@ -236,24 +282,11 @@ impl History {
     }
 
     pub(crate) fn learn(&mut self, lesson: Lesson, prev: &str, stamp: u64) {
-        self.last_stamp = self.last_stamp.max(stamp);
-        let Lesson { key, word, okuri } = lesson;
-        let learned = Learned {
-            word,
+        self.record(Change::Learn {
+            lesson,
             prev: prev.to_string(),
-            okuri,
             stamp,
-        };
-        let map = self.table(learned.okuri.is_some());
-        let entries = map.entry(key).or_default();
-        let before = entries.len();
-        entries.retain(|e| {
-            !(e.word == learned.word && e.prev == learned.prev && e.okuri == learned.okuri)
         });
-        let dropped = before - entries.len();
-        entries.push(learned);
-        self.count = self.count + 1 - dropped;
-        self.evict();
     }
 
     pub(crate) fn knows(&self, lesson: &Lesson) -> bool {
@@ -265,17 +298,75 @@ impl History {
     }
 
     pub(crate) fn forget(&mut self, lesson: &Lesson) {
-        let map = self.table(lesson.okuri.is_some());
-        let Some(entries) = map.get_mut(&lesson.key) else {
-            return;
-        };
-        let before = entries.len();
-        entries.retain(|e| !lesson.is(e));
-        let dropped = before - entries.len();
-        if entries.is_empty() {
-            map.remove(&lesson.key);
+        self.record(Change::Forget(lesson.clone()));
+    }
+
+    pub(crate) fn set_reseg(&mut self, reading: &str, ends: Option<Vec<usize>>, stamp: u64) {
+        self.record(Change::Reseg {
+            reading: reading.to_string(),
+            ends,
+            stamp,
+        });
+    }
+
+    fn record(&mut self, change: Change) {
+        self.apply(change.clone());
+        self.changes.push(change);
+    }
+
+    fn apply(&mut self, change: Change) {
+        match change {
+            Change::Learn {
+                lesson,
+                prev,
+                stamp,
+            } => {
+                self.last_stamp = self.last_stamp.max(stamp);
+                let Lesson { key, word, okuri } = lesson;
+                let learned = Learned {
+                    word,
+                    prev,
+                    okuri,
+                    stamp,
+                };
+                let map = self.table(learned.okuri.is_some());
+                let entries = map.entry(key).or_default();
+                let before = entries.len();
+                entries.retain(|e| {
+                    !(e.word == learned.word && e.prev == learned.prev && e.okuri == learned.okuri)
+                });
+                let dropped = before - entries.len();
+                entries.push(learned);
+                self.count = self.count + 1 - dropped;
+            }
+            Change::Forget(lesson) => {
+                let map = self.table(lesson.okuri.is_some());
+                let Some(entries) = map.get_mut(&lesson.key) else {
+                    return;
+                };
+                let before = entries.len();
+                entries.retain(|e| !lesson.is(e));
+                let dropped = before - entries.len();
+                if entries.is_empty() {
+                    map.remove(&lesson.key);
+                }
+                self.count -= dropped;
+            }
+            Change::Reseg {
+                reading,
+                ends,
+                stamp,
+            } => {
+                self.last_stamp = self.last_stamp.max(stamp);
+                let old = match ends {
+                    Some(ends) => self.resegs.insert(reading.clone(), Reseg { ends, stamp }),
+                    None => self.resegs.remove(&reading),
+                };
+                self.count = self.count + usize::from(self.resegs.contains_key(&reading))
+                    - usize::from(old.is_some());
+            }
         }
-        self.count -= dropped;
+        self.evict();
     }
 
     fn table(&mut self, okuri_ari: bool) -> &mut HashMap<String, Vec<Learned>> {
@@ -284,19 +375,6 @@ impl History {
         } else {
             &mut self.nasi
         }
-    }
-
-    pub(crate) fn set_reseg(&mut self, reading: &str, ends: Option<Vec<usize>>, stamp: u64) {
-        self.last_stamp = self.last_stamp.max(stamp);
-        let old = match ends {
-            Some(ends) => self
-                .resegs
-                .insert(reading.to_string(), Reseg { ends, stamp }),
-            None => self.resegs.remove(reading),
-        };
-        self.count = self.count + usize::from(self.resegs.contains_key(reading))
-            - usize::from(old.is_some());
-        self.evict();
     }
 
     fn evict(&mut self) {

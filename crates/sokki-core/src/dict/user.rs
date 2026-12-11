@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::write_atomic;
+use super::{lock, write_atomic};
 
 const CODING: &str = ";; -*- mode: fundamental; coding: utf-8 -*-";
 const ARI: &str = ";; okuri-ari entries.";
@@ -13,7 +13,21 @@ const NASI: &str = ";; okuri-nasi entries.";
 pub struct UserDict {
     ari: BTreeMap<String, Vec<String>>,
     nasi: BTreeMap<String, Vec<String>>,
-    unsaved: bool,
+    changes: Vec<Change>,
+}
+
+#[derive(Clone, Debug)]
+enum Change {
+    Register {
+        okuri_ari: bool,
+        key: String,
+        word: String,
+    },
+    Remove {
+        okuri_ari: bool,
+        key: String,
+        word: String,
+    },
 }
 
 impl UserDict {
@@ -65,43 +79,97 @@ impl UserDict {
     /// Puts `word` first among the okuri-nasi words for `key`. A word already there moves, as
     /// written.
     pub fn register(&mut self, key: &str, word: &str) {
-        put_first(self.nasi.entry(key.to_string()).or_default(), word);
-        self.unsaved = true;
+        self.record(Change::Register {
+            okuri_ari: false,
+            key: key.to_string(),
+            word: word.to_string(),
+        });
     }
 
     /// Puts `word` first among the okuri-ari words for `key`, as `register` does.
     pub fn register_okuri(&mut self, key: &str, word: &str) {
-        put_first(self.ari.entry(key.to_string()).or_default(), word);
-        self.unsaved = true;
+        self.record(Change::Register {
+            okuri_ari: true,
+            key: key.to_string(),
+            word: word.to_string(),
+        });
     }
 
     /// Removes every candidate for `key` that reads as `word`, among the okuri-nasi words, and
     /// `key` when no candidate is left.
     pub fn remove(&mut self, key: &str, word: &str) {
-        self.unsaved |= remove(&mut self.nasi, key, word);
+        self.record(Change::Remove {
+            okuri_ari: false,
+            key: key.to_string(),
+            word: word.to_string(),
+        });
     }
 
     /// Removes `word` among the okuri-ari words for `key`, as `remove` does. A `[る/.../]` block
     /// stays.
     pub fn remove_okuri(&mut self, key: &str, word: &str) {
-        self.unsaved |= remove(&mut self.ari, key, word);
+        self.record(Change::Remove {
+            okuri_ari: true,
+            key: key.to_string(),
+            word: word.to_string(),
+        });
     }
 
-    /// Writes the whole dictionary, sorted by reading, when a registration or a removal changed
-    /// it since it was read or last written. Until then the file keeps what anyone else wrote to
-    /// it.
+    /// Writes `user-dict` as it is on disk now, sorted by reading, with the registrations and
+    /// removals made since this dictionary was read or last saved applied in order. What another
+    /// process saved stays, and this dictionary holds it from then on. A lock on
+    /// `user-dict.lock` keeps other saves out from the read to the write. With no registration
+    /// and no removal that found its word, it does nothing, so the file keeps what anyone else
+    /// wrote to it.
     pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
-        if !self.unsaved {
+        if self.changes.is_empty() {
             return Ok(());
         }
+        let _lock = lock(path)?;
+        let mut dict = UserDict::load(path)?;
+        for change in &self.changes {
+            dict.apply(change);
+        }
         let mut text = format!("{CODING}\n{ARI}\n");
-        push_entries(&mut text, &self.ari);
+        push_entries(&mut text, &dict.ari);
         text.push_str(NASI);
         text.push('\n');
-        push_entries(&mut text, &self.nasi);
+        push_entries(&mut text, &dict.nasi);
         write_atomic(path, text.as_bytes())?;
-        self.unsaved = false;
+        *self = dict;
         Ok(())
+    }
+
+    fn record(&mut self, change: Change) {
+        if self.apply(&change) {
+            self.changes.push(change);
+        }
+    }
+
+    fn apply(&mut self, change: &Change) -> bool {
+        match change {
+            Change::Register {
+                okuri_ari,
+                key,
+                word,
+            } => {
+                put_first(self.table(*okuri_ari).entry(key.clone()).or_default(), word);
+                true
+            }
+            Change::Remove {
+                okuri_ari,
+                key,
+                word,
+            } => remove(self.table(*okuri_ari), key, word),
+        }
+    }
+
+    fn table(&mut self, okuri_ari: bool) -> &mut BTreeMap<String, Vec<String>> {
+        if okuri_ari {
+            &mut self.ari
+        } else {
+            &mut self.nasi
+        }
     }
 }
 

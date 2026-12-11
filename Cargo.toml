@@ -6,7 +6,7 @@ members = ["crates/sokki-core", "crates/sokki-cli", "crates/sokki-ffi"]
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/gitusp/sokki"
-rust-version = "1.85"
+rust-version = "1.89"
 
 [workspace.dependencies]
 sokki-core = { path = "crates/sokki-core" }

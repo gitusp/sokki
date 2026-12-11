@@ -789,7 +789,9 @@ impl Converter {
     }
 
     /// Writes the learning history, and the user dictionary when a registration or a forgetting
-    /// changed it. Nothing else writes files.
+    /// changed it. Each file gets this converter's changes on top of what is on disk now, so a
+    /// save keeps what another process saved, and the converter sees that from then on. Nothing
+    /// else writes files.
     pub fn save(&self) -> std::io::Result<()> {
         let Some(files) = &self.files else {
             return Ok(());
