@@ -38,7 +38,7 @@ pub struct Segment {
     pub start: usize,
     pub end: usize,
     /// Best first, never empty, and at most 50. The reading's plain hiragana and katakana appear
-    /// here only as the first candidate.
+    /// here only as the first candidate or as a word the user registered.
     pub candidates: Vec<Candidate>,
     /// The reading in hiragana, with the right id of the best path that spells it, or else of
     /// the best path.
@@ -183,9 +183,10 @@ impl Converter {
     /// Segments `reading[from..]` into bunsetsu and ranks candidates for each one, using the
     /// left context and the learning history.
     ///
-    /// A reading the user marked off whole is one bunsetsu when a word SKK-JISYO.L lists for it
-    /// is among its candidates. Its candidates go by tier: those words first, then the rest by
-    /// cost, then the kana typed. A bunsetsu in the middle of a sentence goes by cost alone.
+    /// A reading the user marked off whole is one bunsetsu when a word the user registered or
+    /// SKK-JISYO.L lists for it is among its candidates. Its candidates go by tier: the user's
+    /// words, then SKK-JISYO.L's, then the rest by cost, then the kana typed. A bunsetsu in the
+    /// middle of a sentence goes by cost alone.
     pub fn convert(&self, req: &Request) -> Vec<Segment> {
         let history = self.history();
         self.solve(req, Some(&history))
@@ -211,14 +212,19 @@ impl Converter {
             && (okuri.is_some() || first_end.is_some() || reseg.is_some_and(|r| r.len() == 1));
         let lattice = self.lattice(req, &at, okuri, cut);
 
-        let listed = match okuri {
-            None if marked_whole => self.dict.skk_words(reading),
-            _ => Vec::new(),
+        let (listed, registered) = match okuri {
+            None if marked_whole => (
+                self.dict.skk_words(reading),
+                self.user_dict().words(reading),
+            ),
+            _ => (Vec::new(), Vec::new()),
         };
         let unit = |any_inside: bool| {
             let mut fillings = lattice.fillings(0, len, any_inside);
             if okuri.is_none() {
-                rank::add_unspelled_words(&mut fillings, &listed, reading, self.dict.unknown_id());
+                let rid = self.dict.unknown_id();
+                rank::add_unspelled_words(&mut fillings, &listed, reading, rid);
+                rank::add_registered_words(&mut fillings, &registered, reading, rid);
             }
             if let Some(history) = history {
                 let lookup = Lookup {
@@ -232,7 +238,7 @@ impl Converter {
                 };
                 lookup.apply(&mut fillings, self.dict.unknown_id());
             }
-            rank::order_unit(&mut fillings, &listed);
+            rank::order_unit(&mut fillings, &listed, &registered);
             fillings
         };
         let path_ends = |path: &[usize]| -> Vec<usize> {
@@ -315,7 +321,9 @@ impl Converter {
         }
         segments
             .into_iter()
-            .map(|(start, end, fillings)| self.segment(start, end, sub(start, end), fillings))
+            .map(|(start, end, fillings)| {
+                self.segment(start, end, sub(start, end), fillings, &registered)
+            })
             .collect()
     }
 
@@ -409,7 +417,14 @@ impl Converter {
         Lattice::new(&self.dict, &self.grammar, frame, nodes)
     }
 
-    fn segment(&self, start: usize, end: usize, reading: &str, fillings: Vec<Filling>) -> Segment {
+    fn segment(
+        &self,
+        start: usize,
+        end: usize,
+        reading: &str,
+        fillings: Vec<Filling>,
+        registered: &[String],
+    ) -> Segment {
         let katakana = chars::hira_to_kata(reading);
         let best_rid = fillings.first().map_or(self.dict.unknown_id(), |f| f.rid);
         let form = |surface: &str| Candidate {
@@ -424,7 +439,9 @@ impl Converter {
             .into_iter()
             .enumerate()
             .filter(|(i, f)| {
-                *i == 0 || (f.surface != hiragana.surface && f.surface != katakana.surface)
+                *i == 0
+                    || registered.contains(&f.surface)
+                    || (f.surface != hiragana.surface && f.surface != katakana.surface)
             })
             .take(MAX_CANDIDATES)
             .map(|(_, f)| Candidate {
@@ -444,14 +461,16 @@ impl Converter {
         }
     }
 
-    /// Converts an abbrev `text` as one bunsetsu. The candidates are SKK-JISYO.L's words for
-    /// `text`, then for `text` in lowercase, then `text` as typed and in full width. A word
-    /// committed for `text` comes first: one committed after the bunsetsu `left` first, then the
-    /// newest.
+    /// Converts an abbrev `text` as one bunsetsu. The candidates are the words the user
+    /// registered for `text`, newest first, then SKK-JISYO.L's words for `text`, then for
+    /// `text` in lowercase, then `text` as typed and in full width. A word committed for `text`
+    /// comes first: one committed after the bunsetsu `left` first, then the newest.
     pub fn convert_abbrev(&self, text: &str, left: Left) -> Segment {
         let lower = text.to_ascii_lowercase();
         let full: String = text.chars().map(chars::to_zenkaku_ascii).collect();
-        let mut surfaces = self.dict.skk_words(text);
+        let registered = self.user_dict().words(text);
+        let mut surfaces: Vec<&str> = registered.iter().map(String::as_str).collect();
+        surfaces.extend(self.dict.skk_words(text));
         if lower != text {
             surfaces.extend(self.dict.skk_words(&lower));
         }
