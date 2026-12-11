@@ -51,19 +51,12 @@ pub(crate) struct Node<'a> {
     pub kana: Option<Kana>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum End {
-    Bunsetsu,
-    Okurigana,
-}
-
 pub(crate) struct Frame {
     pub from: usize,
     pub len: usize,
     pub left: PosId,
-    pub end: End,
     pub cut: Option<usize>,
-    pub stem_end: usize,
+    pub okuri: Option<usize>,
 }
 
 struct Partial {
@@ -132,10 +125,10 @@ impl<'a> Lattice<'a> {
     }
 
     fn right_cost(&self, node: &Node) -> i32 {
-        match self.frame.end {
-            End::Okurigana if node.runs_on => 0,
-            End::Okurigana => self.grammar.follow(node.rid),
-            End::Bunsetsu => self.dict.connection(node.rid, 0) + self.dict.suffix_penalty(node.rid),
+        match self.frame.okuri {
+            Some(_) if node.runs_on => 0,
+            Some(_) => self.grammar.follow(node.rid),
+            None => self.dict.connection(node.rid, 0) + self.dict.suffix_penalty(node.rid),
         }
     }
 
@@ -292,7 +285,8 @@ impl<'a> Lattice<'a> {
                         parent: i,
                         node: q,
                         cost: cost + self.dict.connection(prev_rid, node.lid) + node.cost,
-                        stem_words: stem_words + usize::from(node.start < self.frame.stem_end),
+                        stem_words: stem_words
+                            + usize::from(self.frame.okuri.is_none_or(|k| node.start < k)),
                     });
                 }
             }

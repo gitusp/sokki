@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::dict::{PosId, SystemDict, UserDict};
 use crate::kana::chars;
 use grammar::Grammar;
-use lattice::{End, Frame, INFINITE, Kana, Lattice, Node};
+use lattice::{Frame, INFINITE, Kana, Lattice, Node};
 use learn::{Commit, Lookup};
 use rank::{Filling, K_WORD, Tier};
 
@@ -453,13 +453,8 @@ impl Converter {
             from: req.from,
             len,
             left: req.left.rid,
-            end: if okuri.is_some() {
-                End::Okurigana
-            } else {
-                End::Bunsetsu
-            },
             cut,
-            stem_end: okuri.unwrap_or(len),
+            okuri,
         };
         Lattice::new(&self.dict, &self.grammar, frame, nodes)
     }
@@ -653,9 +648,8 @@ impl Converter {
             from: 0,
             len,
             left: ctx.rid,
-            end: End::Bunsetsu,
             cut: None,
-            stem_end: len,
+            okuri: None,
         };
         let lattice = Lattice::new(&self.dict, &self.grammar, frame, nodes);
         let (path, _) = lattice.best_path();
