@@ -57,6 +57,8 @@ pub enum Action {
     ToHiragana,
     ToKatakana,
     ToHankaku,
+    /// Picks the focused segment's katakana, or its hiragana when the katakana is selected.
+    ToggleKana,
     BackToComposing,
 }
 
