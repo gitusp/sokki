@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BinaryHeap, HashMap};
 
 use super::grammar::{Grammar, is_hiragana};
 use super::rank::{Filling, Tier};
@@ -59,10 +59,12 @@ pub(crate) struct Frame {
     pub okuri: Option<usize>,
 }
 
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 struct Partial {
+    cost: i32,
+    insertion_order: usize,
     parent: usize,
     node: usize,
-    cost: i32,
     stem_words: usize,
 }
 
@@ -247,28 +249,51 @@ impl<'a> Lattice<'a> {
     }
 
     pub fn fillings(&self, s: usize, e: usize, any_inside: bool) -> Vec<Filling> {
-        let mut arena: Vec<Partial> = Vec::new();
-        let mut at: Vec<Vec<usize>> = vec![Vec::new(); e - s + 1];
+        let mut arena = Vec::new();
+        let mut at = vec![BinaryHeap::new(); e - s + 1];
+        let mut insertion_order = 0;
+        let mut offer =
+            |at: &mut [BinaryHeap<Partial>], parent, q: usize, mut cost: i32, stem_words| {
+                let end = self.nodes[q].end;
+                let bucket = &mut at[end - s];
+                let limit = if end == e {
+                    cost += self.bwd[q];
+                    MAX_FILLINGS
+                } else {
+                    BEAM
+                };
+                insertion_order += 1;
+                let path = Partial {
+                    cost,
+                    insertion_order,
+                    parent,
+                    node: q,
+                    stem_words,
+                };
+                if bucket.len() < limit {
+                    bucket.push(path);
+                } else if path < *bucket.peek().unwrap() {
+                    *bucket.peek_mut().unwrap() = path;
+                }
+            };
+        let ordered = |bucket: BinaryHeap<Partial>| {
+            let mut paths = bucket.into_vec();
+            paths.sort_unstable();
+            paths
+        };
         for &q in &self.starts[s] {
             let node = &self.nodes[q];
             if node.end > e || self.fwd[q] >= INFINITE {
                 continue;
             }
-            at[node.end - s].push(arena.len());
-            arena.push(Partial {
-                parent: NONE,
-                node: q,
-                cost: self.fwd[q],
-                stem_words: 1,
-            });
+            offer(&mut at, NONE, q, self.fwd[q], 1);
         }
         for x in s + 1..e {
-            let mut bucket = std::mem::take(&mut at[x - s]);
-            bucket.sort_by_key(|&i| arena[i].cost);
-            bucket.truncate(BEAM);
-            for i in bucket {
-                let (cost, stem_words) = (arena[i].cost, arena[i].stem_words);
-                let prev_rid = self.nodes[arena[i].node].rid;
+            let bucket = std::mem::take(&mut at[x - s]);
+            for path in ordered(bucket) {
+                let i = arena.len();
+                arena.push((path.node, path.parent));
+                let prev_rid = self.nodes[path.node].rid;
                 for &q in &self.starts[x] {
                     let node = &self.nodes[q];
                     if node.end > e {
@@ -279,32 +304,29 @@ impl<'a> Lattice<'a> {
                     if inside && !any_inside {
                         continue;
                     }
-                    at[node.end - s].push(arena.len());
-                    arena.push(Partial {
-                        parent: i,
-                        node: q,
-                        cost: cost + self.dict.connection(prev_rid, node.lid) + node.cost,
-                        stem_words: stem_words
+                    offer(
+                        &mut at,
+                        i,
+                        q,
+                        path.cost + self.dict.connection(prev_rid, node.lid) + node.cost,
+                        path.stem_words
                             + usize::from(self.frame.okuri.is_none_or(|k| node.start < k)),
-                    });
+                    );
                 }
             }
         }
-        let mut done: Vec<(i32, usize)> = at[e - s]
-            .iter()
-            .map(|&i| (arena[i].cost + self.bwd[arena[i].node], i))
-            .collect();
-        done.sort_unstable();
-        done.truncate(MAX_FILLINGS);
-
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut out: Vec<Filling> = Vec::new();
-        for (cost, i) in done {
-            let mut chain = Vec::new();
-            let mut a = i;
+        let mut chain = Vec::new();
+        for path in ordered(at.pop().unwrap()) {
+            let cost = path.cost;
+            chain.clear();
+            chain.push(path.node);
+            let mut a = path.parent;
             while a != NONE {
-                chain.push(arena[a].node);
-                a = arena[a].parent;
+                let (node, parent) = arena[a];
+                chain.push(node);
+                a = parent;
             }
             chain.reverse();
             let surface: String = chain.iter().map(|&k| self.nodes[k].surface).collect();
@@ -345,7 +367,7 @@ impl<'a> Lattice<'a> {
                 rid: last.rid,
                 cost,
                 unit_cost: cost,
-                stem_words: arena[i].stem_words,
+                stem_words: path.stem_words,
                 kana,
                 inflected,
                 word_cost,
