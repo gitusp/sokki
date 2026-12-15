@@ -253,14 +253,13 @@ impl<'a> Lattice<'a> {
         let mut at = vec![BinaryHeap::new(); e - s + 1];
         let mut insertion_order = 0;
         let mut offer =
-            |at: &mut [BinaryHeap<Partial>], parent, q: usize, mut cost: i32, stem_words| {
+            |at: &mut [BinaryHeap<Partial>], parent, q: usize, cost: i32, stem_words| {
                 let end = self.nodes[q].end;
                 let bucket = &mut at[end - s];
-                let limit = if end == e {
-                    cost += self.bwd[q];
-                    MAX_FILLINGS
+                let (cost, limit) = if end == e {
+                    (cost + self.bwd[q], MAX_FILLINGS)
                 } else {
-                    BEAM
+                    (cost, BEAM)
                 };
                 insertion_order += 1;
                 let path = Partial {
