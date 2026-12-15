@@ -548,6 +548,45 @@ fn save_writes_the_user_dictionary_after_a_registration() {
 }
 
 #[test]
+fn equally_priced_compounds_keep_dictionary_order() {
+    let mut src = mini_source();
+    src.skk_jisyo = r#"{"okuri_nasi":{}}"#.into();
+    src.dictionaries = vec![
+        (0..48)
+            .map(|i| format!("あ\t213\t213\t0\t甲{i:02}\n"))
+            .chain((0..12).map(|i| format!("い\t213\t213\t0\t乙{i:02}\n")))
+            .chain(["う\t213\t213\t0\t丙\n".into()])
+            .collect(),
+    ];
+    let mut bytes = Vec::new();
+    crate::dict::build(&src, &mut bytes).unwrap();
+    let dict = SystemDict::from_bytes(bytes).unwrap();
+    let conv = Converter::new(dict, History::default(), UserDict::default(), None);
+    let convert = |reading| {
+        let segments = conv.convert(&Request {
+            first_end: Some(2),
+            ..request(reading, START)
+        });
+        segments[0]
+            .candidates
+            .iter()
+            .map(|c| c.surface.clone())
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = (0..50)
+        .map(|i| format!("甲{:02}乙{:02}", i / 12, i % 12))
+        .collect();
+    assert_eq!(convert("あい"), expected);
+    let compounds: Vec<_> = convert("あう")
+        .into_iter()
+        .filter(|s| s.ends_with('丙'))
+        .collect();
+    let expected: Vec<_> = (0..48).map(|i| format!("甲{i:02}丙")).collect();
+    assert!(compounds.len() > 1);
+    assert_eq!(compounds, expected[..compounds.len()]);
+}
+
+#[test]
 fn a_dictionary_row_with_a_control_character_is_not_offered() {
     let mut src = mini_source();
     src.dictionaries

@@ -264,8 +264,7 @@ impl<'a> Lattice<'a> {
         }
         for x in s + 1..e {
             let mut bucket = std::mem::take(&mut at[x - s]);
-            bucket.sort_by_key(|&i| arena[i].cost);
-            bucket.truncate(BEAM);
+            keep_smallest(&mut bucket, BEAM, |&i| (arena[i].cost, i));
             for i in bucket {
                 let (cost, stem_words) = (arena[i].cost, arena[i].stem_words);
                 let prev_rid = self.nodes[arena[i].node].rid;
@@ -294,8 +293,7 @@ impl<'a> Lattice<'a> {
             .iter()
             .map(|&i| (arena[i].cost + self.bwd[arena[i].node], i))
             .collect();
-        done.sort_unstable();
-        done.truncate(MAX_FILLINGS);
+        keep_smallest(&mut done, MAX_FILLINGS, |&d| d);
 
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut out: Vec<Filling> = Vec::new();
@@ -358,6 +356,15 @@ impl<'a> Lattice<'a> {
         }
         out
     }
+}
+
+/// Keeps the `n` smallest items by `key`, smallest first.
+fn keep_smallest<T, K: Ord>(items: &mut Vec<T>, n: usize, key: impl Fn(&T) -> K) {
+    if items.len() > n {
+        items.select_nth_unstable_by_key(n, &key);
+        items.truncate(n);
+    }
+    items.sort_unstable_by_key(key);
 }
 
 #[derive(Default)]
